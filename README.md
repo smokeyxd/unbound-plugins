@@ -8,7 +8,7 @@ Stops Discord from putting AirPods and other Bluetooth headphones in hands-free 
 
 Read the [caveats](plugins/no-hands-free/ADDON.md#caveats) first, especially if you take calls on a speaker or in a car.
 
-Tested on an iPhone 13 Pro with iOS 26.5. The mic test and the AirPods mic are new in 1.1.0 and haven't been tried on a real iPhone yet.
+Tested on an iPhone 13 Pro (iOS 26.5) with AirPods Pro 3. The experimental AirPods mic didn't work in the EU, where Apple doesn't support it. It's untested elsewhere.
 
 ### Install
 
@@ -23,6 +23,8 @@ Turn it on and allow direct native access. To update, paste the link again and r
 ### How it works
 
 Discord allows hands-free in calls and records through Apple's voice processing unit, and both make iOS pick hands-free. During a call the plugin only allows A2DP, stops Discord from changing that back, and gives it the plain RemoteIO unit instead.
+
+It makes no network requests. It only saves its settings and the audio options Discord uses in calls. The mic test's recording is deleted after it plays.
 
 ## Building
 
