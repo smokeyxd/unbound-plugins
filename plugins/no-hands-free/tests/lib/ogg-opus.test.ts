@@ -1,3 +1,5 @@
+// Tests moving a recording from Ogg to CAF.
+
 import { expect, test } from 'bun:test';
 
 import { oggOpusToCaf } from '~/lib/ogg-opus';
@@ -24,7 +26,7 @@ test('moves every packet over untouched, across pages and past 255 bytes', () =>
 });
 
 test('gives each packet its own length when they differ', () => {
-	// SILK 60 ms, hybrid 10 ms, CELT 2.5 ms, CELT 20 ms twice, SILK 10 ms three times.
+	// SILK 60 ms, hybrid 10 ms, CELT 2.5 ms, two of CELT 20 ms, three of SILK 10 ms.
 	const firstBytes = [[3 << 3], [12 << 3], [16 << 3], [(19 << 3) | 1], [3, 3]];
 	const packets = firstBytes.map((bytes) => Uint8Array.from([...bytes, 9, 9]));
 

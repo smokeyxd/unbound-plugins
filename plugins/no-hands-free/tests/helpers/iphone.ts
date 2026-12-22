@@ -1,3 +1,6 @@
+// A simulated iPhone running Discord. It routes sound the way Apple documents AVAudioSession.
+// Exports: createPhone, MODES, RECORDING_PATH
+
 import type { NativeObjectHandle } from '@unbound-app/api/native';
 import { flux, native } from '@unbound-app/api/testing';
 
@@ -25,41 +28,23 @@ export const MODES = { DEFAULT, VOICE_CHAT, VIDEO_CHAT };
 export const RECORDING_PATH = '/private/var/mobile/Containers/Data/tmp/my recording.ogg';
 
 type Unit = keyof typeof FOUR_CC;
-// UNKNOWN: native values are opaque to the plugin, and each fake below knows its own.
 type Any = any;
 type Implementation = (...args: Any[]) => boolean;
 
 export type PhoneOptions = {
-	/** AirPods are connected. */
 	headphones?: boolean;
-	/** How many imports of `AudioComponentFindNext` Discord has. */
 	imports?: number;
-	/** The Objective-C runtime can be reached, so methods can be swapped. */
 	lockable?: boolean;
-	/** iOS refuses to play over A2DP, for a reason no documentation mentions. */
 	refusesA2dp?: boolean;
-	/** What Discord allows in calls. */
 	callOptions?: number;
-	/** An iOS from before 26, which knows nothing of recording well over Bluetooth. */
 	isOld?: boolean;
-	/**
-	 * What comes of asking for the AirPods' mic in high quality. iOS ignores it for other headphones and in the EU, and
-	 * may not even report that it was asked ("dropped"). "Refused" is what the documentation rules out. "Waits" is iOS
-	 * leaving the mic with the iPhone until it is chosen.
-	 */
+	// Waits: iOS uses the mic once it is chosen. Dropped: iOS doesn't even show that it was asked.
 	airPodsMic?: 'works' | 'waits' | 'ignored' | 'dropped' | 'refused';
-	/** The recording Discord hands over, or none. */
 	recording?: Uint8Array;
-	/** Why a recording fails, if it does. */
 	recordingFails?: 'to start' | 'to start in time' | 'to end' | 'to play';
-	/** Discord leaves the session the way it was for a recording. */
 	leavesSession?: boolean;
 };
 
-/**
- * An iPhone running Discord. Where sound goes follows Apple's documentation of `AVAudioSession`, quoted where it
- * applies, and Discord starts a call's audio the way WebRTC does: look up the voice unit, then set up the session.
- */
 export function createPhone({
 	headphones = true,
 	imports = 1,
@@ -80,36 +65,21 @@ export function createPhone({
 		speakerForced: false,
 		unit: undefined as Unit | undefined,
 		channel: undefined as string | undefined,
-		/** JavaScript is stuck, so notifications are missed. */
 		busy: false,
-		/** The mic an app asked for. */
 		preferredMic: undefined as string | undefined,
-		/** How many setups iOS refuses from now on. */
 		refusals: 0,
-		/** How many it took. Each one can be heard as a gap. */
 		setups: 0,
-		/** The mic mode picked in Control Center, by Discord's name. */
 		micMode: 'standard',
-		/** Discord records outside a call. */
 		isRecording: false,
-		/** Whether Discord filters the call with Krisp. */
 		krisp: undefined as boolean | undefined,
 	};
 	const observers = new Set<(notification: NativeObjectHandle) => void>();
-	/** Everything sound came out of, in order. Even a moment in hands-free can be heard. */
 	const heard: string[] = [];
 	const files = new Map<string, Uint8Array>();
-	/** What Discord recorded outside calls, and with what. */
 	const recorded: { unit: Unit; mic: string; krisp: boolean }[] = [];
-	/** What an audio player played, and through what. */
 	const played: { data: Uint8Array; output: string }[] = [];
-	/** The audio players that play now. */
 	const playing = new Set<NativeObjectHandle>();
 
-	/**
-	 * iOS 26: "full-bandwidth audio in both input & output directions, if the Bluetooth route supports it". "It is currently
-	 * compatible only with mode AVAudioSessionModeDefault." On real AirPods it starts once something records.
-	 */
 	function recordsWell(): boolean {
 		const isAsked = Boolean(state.options & WELL_RECORDED) && state.category === PLAY_AND_RECORD;
 		const isChosen = airPodsMic === 'works' || state.preferredMic === 'AirPods Pro';
@@ -133,20 +103,16 @@ export function createPhone({
 
 		if (state.speakerForced) return 'Speaker';
 
-		// Measured on iOS 27.3: with the AirPods' mic on, both ports are called hands-free, in high quality too.
-		// https://github.com/getroundhouse/roundhouse/blob/main/docs/reference/bluetooth-audio.md
+		// Both ports are called hands-free then, as measured on iOS 27.3 (github.com/getroundhouse/roundhouse).
 		if (recordsWell()) return 'BluetoothHFP';
 
-		// "When an app uses this Audio Unit without explicitly setting its mode to a chat variant, the session sets the
-		// voiceChat mode implicitly."
+		// The voice unit turns on voiceChat mode by itself.
 		const isChat = state.unit === 'vpio' || CHAT_MODES.includes(state.mode);
 
-		// The speaker option wins "even when other accessories, such as headphones and wireless Bluetooth headphones, are
-		// in use".
+		// The speaker option wins, even over headphones.
 		if (state.options & SPEAKER) return 'Speaker';
 
-		// "Setting this mode also causes the system to automatically apply the allowBluetoothHFP category option", and
-		// "the system gives hands-free ports a higher priority for routing".
+		// The chat modes allow hands-free by themselves, and iOS prefers it.
 		if (state.headphones && (isChat || state.options & HANDS_FREE)) return 'BluetoothHFP';
 		if (state.headphones && state.options & A2DP && !refusesA2dp) return 'BluetoothA2DPOutput';
 
@@ -160,7 +126,6 @@ export function createPhone({
 			observer(native.objc.create('NSNotification', { reason }));
 	}
 
-	/** "A notification the system posts when its audio route changes." */
 	function settle(reason: number) {
 		const now = recordsWell() ? 'AirPods with their mic, in high quality' : output();
 
@@ -172,7 +137,7 @@ export function createPhone({
 	}
 
 	function apply(category: string, mode: string, options: Any): boolean {
-		// Hands-free can only be allowed "if the audio session category is playAndRecord or record".
+		// iOS only allows hands-free in categories that record.
 		if (Number(options) & HANDS_FREE && category !== PLAY_AND_RECORD) return false;
 		if (Number(options) & WELL_RECORDED && (isOld || airPodsMic === 'refused')) return false;
 		if (state.refusals-- > 0) return false;
@@ -186,7 +151,6 @@ export function createPhone({
 		return true;
 	}
 
-	/** The methods of `AVAudioSession` that set it up, as the Objective-C runtime holds them. */
 	const methods = new Map<string, Implementation>([
 		['setCategory:error:', (category) => apply(category, state.mode, 0)],
 		['setCategory:withOptions:error:', (category, options) => apply(category, state.mode, options)],
@@ -236,7 +200,6 @@ export function createPhone({
 	native.objc.registerClass('AVAudioSessionPortDescription', {
 		methods: {
 			...(!isOld && {
-				/** "Nil for all ports for which this capability set doesn't apply." */
 				bluetoothMicrophoneExtension: (self) =>
 					native.objc.bridge.getIvar(self, 'name') === 'AirPods Pro'
 						? native.objc.create('AVAudioSessionPortExtensionBluetoothMicrophone')
@@ -407,7 +370,6 @@ export function createPhone({
 		},
 	};
 
-	/** WebRTC's `VoiceProcessingAudioUnit::Init`, through Discord's own import. */
 	function createUnit() {
 		const description = ffi.alloc(20);
 
@@ -421,10 +383,7 @@ export function createPhone({
 		settle(3);
 	}
 
-	/**
-	 * Discord's engine sets the session up. When iOS refuses, it hands back an error, and the engine keeps that. Unbound's
-	 * loader frees the error first if the method is hooked with `objc.hook`: https://github.com/marioparaschiv/unbound/issues/2673
-	 */
+	// Unbound's loader frees this error when the method is hooked (marioparaschiv/unbound#2673).
 	function setUp(selector: string, ...args: Any[]) {
 		const isAccepted = native.objc.bridge.invoke(session, selector, [...args, null]);
 		const isHooked = native.calls.some(
@@ -440,15 +399,14 @@ export function createPhone({
 		return flux.dispatch(action);
 	}
 
-	/** Ends the audio of a call. iOS refuses the first step, since it still allows hands-free. */
 	function tearDown() {
 		state.unit = undefined;
 		state.speakerForced = false;
+		// iOS refuses this one, because it still allows hands-free.
 		setUp(SET_UP, SOLO_AMBIENT, DEFAULT, HANDS_FREE);
 		setUp(SET_UP, SOLO_AMBIENT, DEFAULT, 0);
 	}
 
-	/** `getEffectiveNoiseCancellation`: Discord leaves noise to iOS's mic modes. It asks its own store, patches included. */
 	const usesKrisp = () => {
 		const { getSystemMicrophoneMode } = unbound.flux.getStore('MediaEngine');
 
@@ -485,18 +443,15 @@ export function createPhone({
 	};
 
 	const discord = {
-		/** Sets the session up on the engine's own thread. */
 		configure(mode = VOICE_CHAT, options = callOptions) {
 			setUp(SET_UP, PLAY_AND_RECORD, mode, options);
 		},
-		/** `AudioSessionModeManager`, when someone turns a camera on or off. */
 		setMode(mode: string) {
 			setUp(SET_MODE, mode);
 		},
 		forceSpeaker() {
 			native.objc.bridge.invoke(session, 'overrideOutputAudioPort:error:', [0x73706b72, null]);
 		},
-		/** `RTCConnection`: the socket connects, and once it is ready the media engine starts its audio. */
 		async join({
 			configure = () => discord.configure(),
 			channelId = '1',
@@ -513,7 +468,6 @@ export function createPhone({
 			if (storeIsLate) flux.emit('RTCConnection');
 			await connectionState('RTC_CONNECTED');
 		},
-		/** The network drops for a moment. The connection survives, its audio starts anew. */
 		async reconnect() {
 			await connectionState('DISCONNECTED');
 			await connectionState('CONNECTING');
@@ -522,22 +476,19 @@ export function createPhone({
 			state.krisp = usesKrisp();
 			await connectionState('RTC_CONNECTED');
 		},
-		/** A stream someone shares in the call has a connection of its own. */
 		async watchStream() {
 			await connectionState('RTC_CONNECTED', 'stream');
 		},
-		/** The engine ends its audio on its own thread, before or after JavaScript hears that the call is over. */
+		// Discord can end the audio before or after JavaScript hears about it.
 		async leave({ engineIsFirst = false } = {}) {
 			state.channel = undefined;
 			if (engineIsFirst) tearDown();
 			flux.emit('RTCConnection');
 			if (!engineIsFirst) tearDown();
 		},
-		/** A video in the chat. */
 		play() {
 			setUp(SET_UP, 'AVAudioSessionCategoryPlayback', DEFAULT, 0);
 		},
-		/** Voice messages go through the media engine too, without a voice connection. */
 		recordVoiceMessage() {
 			createUnit();
 			discord.configure();
@@ -557,7 +508,6 @@ export function createPhone({
 		files,
 		recordsWell,
 		discord,
-		/** What a plugin gets as `context.native`. */
 		native: {
 			ffi,
 			objc: {
@@ -565,13 +515,9 @@ export function createPhone({
 				data: (bytes: Any) => bytes,
 			} as Any,
 		},
-		/** iOS changes the session itself, as it may for a call it shows as a phone call. */
 		changeSession: (mode: string) => apply(PLAY_AND_RECORD, mode, callOptions),
-		/** iOS reports the route it already has, as it does while headphones switch. */
 		repeatRouteChange: () => notify(8),
-		/** JavaScript hears of the call's state, without anything happening to the audio. */
 		emitCallChange: () => flux.emit('RTCConnection'),
-		/** Discord's JavaScript starts anew. What the old one listened to doesn't reach anything any more. */
 		reloadJavaScript: () => observers.clear(),
 		connectHeadphones() {
 			state.headphones = true;
@@ -581,7 +527,6 @@ export function createPhone({
 			state.headphones = false;
 			settle(2);
 		},
-		/** Discord's import, the C++ handler and the session's methods are as iOS had them. */
 		isUntouched: () =>
 			memory.imported === undefined &&
 			memory.handler === originalHandler &&

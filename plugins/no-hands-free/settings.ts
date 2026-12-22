@@ -1,3 +1,5 @@
+// The plugin's settings. The button runs testMic from src/actions.ts.
+
 import { defineSettings, setting } from '@unbound-app/settings/schema';
 
 export default defineSettings({

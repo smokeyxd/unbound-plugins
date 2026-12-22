@@ -1,29 +1,20 @@
+// Plays the recording of the mic test, and deletes it.
+// Exports: createPlayer
+
 import type { NativeBridge, NativeObjectHandle } from '@unbound-app/api/native';
 
 import { oggOpusToCaf } from '~/lib/ogg-opus';
 
-/** Plays what Discord recorded. */
 export type Player = {
-	/**
-	 * Starts playing a recording, leaving out its first `skipMs`. Returns how long it takes in milliseconds. Throws when
-	 * iOS can't play it.
-	 */
 	play(file: string, skipMs: number): number;
 	stop(): void;
-	/** Deletes a recording. */
 	discard(file: string): void;
 };
 
-/** Discord names its files by path or by URL. */
 function toPath(file: string): string {
 	return file.startsWith('file://') ? decodeURIComponent(file.slice('file://'.length)) : file;
 }
 
-/**
- * @description Creates a player for recordings, over iOS's `AVAudioPlayer`.
- * @param native The plugin's native bridge.
- * @returns The player.
- */
 export function createPlayer({ objc }: NativeBridge): Player {
 	let player: NativeObjectHandle | undefined;
 
@@ -37,7 +28,6 @@ export function createPlayer({ objc }: NativeBridge): Player {
 
 			if (!recording) throw new Error(`There is no recording at ${file}.`);
 
-			// Anything but Opus in Ogg goes to iOS the way it is.
 			const playable = oggOpusToCaf(recording, skipMs) ?? recording;
 
 			player = objc.create('AVAudioPlayer', 'initWithData:error:', [objc.data(playable), null]);

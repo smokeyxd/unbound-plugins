@@ -1,5 +1,6 @@
-/** Discord's name for the mic mode that filters out all but the voice, picked in iOS's Control Center. */
+// Discord's names for the mic modes in Control Center.
+// Exports: VOICE_ISOLATION, WIDE_SPECTRUM
+
 export const VOICE_ISOLATION = 'voice_isolation';
 
-/** Discord's name for the mic mode that leaves every sound in. */
 export const WIDE_SPECTRUM = 'wide_spectrum';

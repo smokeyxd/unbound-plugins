@@ -1,3 +1,5 @@
+// Tests swapping the audio unit.
+
 import type { NativeBridge } from '@unbound-app/api/native';
 import { expect, test } from 'bun:test';
 

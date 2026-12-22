@@ -1,8 +1,9 @@
+// Keeps Discord from changing the audio session during a call.
+// Exports: createSetupLock
+
 import type { NativeBridge, NativeFFISignature, NativePointer } from '@unbound-app/api/native';
 
-/** Makes `AVAudioSession` ignore everyone who sets it up. */
 export type SetupLock = {
-	/** Returns `false`, changing nothing, where the methods can't be swapped. */
 	lock(): boolean;
 	unlock(): void;
 };
@@ -28,21 +29,12 @@ const RUNTIME = {
 
 type RuntimeFunction = keyof typeof RUNTIME;
 
-/** The name the real method is kept under. */
+// The real methods are saved under this name.
 const kept = (selector: string) => `noHandsFree_${selector}`;
 
-/**
- * @description Locks the audio session by giving its setup methods the code of `+[NSNull supportsSecureCoding]`, which
- * only answers YES. Discord then believes each setup worked.
- *
- * Don't do this with `objc.hook`. The loader runs hooked methods in an autorelease pool of its own and saves only their
- * result, so an `NSError` they hand back through their last argument is freed before the caller gets it. The crash
- * report of version 1.0.0 points to that: https://github.com/marioparaschiv/unbound/issues/2673
- *
- * The real methods stay on the class under other names, where a reload of Discord's JavaScript can't lose them.
- * @param native The plugin's native bridge.
- * @returns The lock, open.
- */
+// The setup methods get the code of +[NSNull supportsSecureCoding], which only returns YES, so Discord thinks
+// they worked. Don't use objc.hook for this: it frees the error they return. The 1.0.0 crash points to that
+// (marioparaschiv/unbound#2673).
 export function createSetupLock({ ffi }: NativeBridge): SetupLock {
 	const functions = new Map<RuntimeFunction, NativePointer>();
 
@@ -54,7 +46,6 @@ export function createSetupLock({ ffi }: NativeBridge): SetupLock {
 
 	const isSupported = functions.size === Object.keys(RUNTIME).length;
 
-	// UNKNOWN: the result's type is the signature's `returnType`.
 	function call<Result = NativePointer | null>(name: RuntimeFunction, ...args: unknown[]): Result {
 		return ffi.call(functions.get(name)!, RUNTIME[name], ...args) as Result;
 	}
@@ -95,7 +86,7 @@ export function createSetupLock({ ffi }: NativeBridge): SetupLock {
 
 			if (!setup) continue;
 
-			// Adds nothing when the real method is already kept.
+			// Does nothing if the real method is already saved.
 			call(
 				'class_addMethod',
 				call('objc_getClass', SESSION),
@@ -109,7 +100,7 @@ export function createSetupLock({ ffi }: NativeBridge): SetupLock {
 		return true;
 	}
 
-	// A reload of Discord's JavaScript during a call leaves the lock closed.
+	// In case Discord's JavaScript reloaded during a call.
 	unlock();
 
 	return { lock, unlock };

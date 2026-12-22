@@ -1,6 +1,8 @@
+// Makes Ogg files and reads CAF files for the tests.
+// Exports: createOgg, packet20, readCaf
+
 const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));
 
-/** Puts packets in one Ogg page. */
 function createPage(packets: readonly Uint8Array[]): number[] {
 	const sizes = packets.flatMap(({ length }) => [
 		...Array.from({ length: Math.floor(length / 255) }, () => 255),
@@ -12,11 +14,9 @@ function createPage(packets: readonly Uint8Array[]): number[] {
 	);
 }
 
-/** An Opus packet with one frame of 20 ms, filled with `fill`. */
 export const packet20 = (length: number, fill = 7) =>
 	Uint8Array.from({ length }, (_, index) => (index ? fill : 31 << 3));
 
-/** Makes an Ogg Opus file: a page for the head, one for the tags, then the sound. */
 export function createOgg(
 	pages: readonly (readonly Uint8Array[])[],
 	{ channels = 1, preSkip = 312 } = {},
@@ -30,7 +30,6 @@ export function createOgg(
 	]);
 }
 
-/** Reads a CAF file the way Apple's documentation describes it. */
 export function readCaf(caf: Uint8Array) {
 	const view = new DataView(caf.buffer, caf.byteOffset, caf.byteLength);
 	const text = (at: number) => String.fromCharCode(...caf.subarray(at, at + 4));
@@ -76,7 +75,6 @@ export function readCaf(caf: Uint8Array) {
 		validFrames: view.getUint32(pakt + 12),
 		primingFrames: view.getUint32(pakt + 16),
 		packets,
-		/** Whether the file ends with the last packet. */
 		isComplete: sound === caf.length,
 	};
 }

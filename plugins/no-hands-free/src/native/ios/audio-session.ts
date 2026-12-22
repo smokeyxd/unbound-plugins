@@ -1,3 +1,6 @@
+// Reads and changes Discord's audio session.
+// Exports: openAudioSession
+
 import type { NativeBridge, NativeObjectHandle } from '@unbound-app/api/native';
 
 import { isSameConfig, type SessionConfig } from '~/lib/session';
@@ -6,54 +9,28 @@ import { createSetupLock } from '~/native/ios/setup-lock';
 // AVCaptureMicrophoneMode
 const MIC_MODES = ['Standard', 'Wide Spectrum', 'Voice Isolation'];
 
-/** Whether the headphones' mic records in high quality, could if it was chosen, or can't. */
 export type HeadphonesMic = 'on' | 'offered' | 'not offered';
 
-/** Discord's `AVAudioSession`. */
 export type AudioSession = {
 	read(): SessionConfig;
-	/** Sets the session up. Returns whether iOS accepted it. */
 	write(config: SessionConfig): boolean;
-	/**
-	 * Sets the session up and keeps it that way until `release`, whatever Discord asks for. Returns whether iOS accepted
-	 * it; a setup it refused isn't held.
-	 */
 	hold(config: SessionConfig): boolean;
-	/** Lets Discord set the session up again. */
 	release(): void;
-	/** Whether Discord's setups are being ignored. */
 	isHeld(): boolean;
-	/** Whether the session is still set up the way the plugin did last. */
 	isUnchanged(): boolean;
-	/** The port types sound comes out of, such as `BluetoothA2DPOutput`. */
 	outputs(): string[];
-	/** The port types sound is recorded from, such as `MicrophoneBuiltIn`. */
 	inputs(): string[];
-	/** What iOS calls the mic in use, such as `iPhone Microphone`. */
 	micName(): string;
-	/** Whether this iOS can be asked for the headphones' mic in high quality. */
 	canAskForMic(): boolean;
-	/** The state of the headphones' mic, once the session asked for it. */
 	headphonesMic(): HeadphonesMic;
-	/** Makes iOS record from the headphones' mic it offers, until `forgetMic`. */
 	chooseHeadphonesMic(): void;
-	/** Lets iOS pick the mic again. */
 	forgetMic(): void;
-	/** How sound is recorded, to find out why a mic sounds wrong. */
 	recording(): string;
-	/** The mic mode picked in Control Center for Discord, and the one iOS applies. */
 	micMode(): string;
-	/** Undoes a forced loudspeaker. */
 	releaseSpeaker(): void;
-	/** Calls `listener` with iOS's reason after each route change. Returns a remover. */
 	onRouteChange(listener: (reason: number) => void): () => void;
 };
 
-/**
- * @description Opens Discord's `AVAudioSession`.
- * @param native The plugin's native bridge.
- * @returns What the plugin reads and changes on it.
- */
 export function openAudioSession(native: NativeBridge): AudioSession {
 	const { objc } = native;
 	const setups = createSetupLock(native);
@@ -63,7 +40,7 @@ export function openAudioSession(native: NativeBridge): AudioSession {
 	) as NativeObjectHandle;
 	let held = false;
 	let isMicChosen = false;
-	/** What the plugin asked for last, and what iOS made of it: it may leave out what it ignores. */
+	// iOS can drop options it ignores, so both what was asked and what came of it are remembered.
 	let asked: SessionConfig | undefined;
 	let made: SessionConfig | undefined;
 
@@ -75,7 +52,7 @@ export function openAudioSession(native: NativeBridge): AudioSession {
 		return route ? (objc.invoke(route, 'valueForKeyPath:', [path]) as string[]) : [];
 	}
 
-	/** Asks a port about high quality recording over Bluetooth, which iOS 26 added. */
+	// New in iOS 26.
 	function recordsWell(port: NativeObjectHandle, state: 'isSupported' | 'isEnabled'): boolean {
 		if (!objc.respondsTo(port, 'bluetoothMicrophoneExtension')) return false;
 
@@ -143,10 +120,10 @@ export function openAudioSession(native: NativeBridge): AudioSession {
 		hold(config) {
 			release();
 
-			// Holding a setup iOS refused would keep Discord's own out too, and leave the call without sound or mic.
+			// Holding a refused setup would keep Discord's own out too.
 			if (!write(config)) return false;
 
-			// Asking for the mode it already has proves the lock answers, and changes nothing if it doesn't.
+			// Setting the same mode again shows whether the lock works.
 			held = setups.lock() && objc.invoke(session, 'setMode:error:', [config.mode, null]) === true;
 
 			if (!held) release();
@@ -217,7 +194,7 @@ export function openAudioSession(native: NativeBridge): AudioSession {
 				objc.getClass('NSNotificationCenter')!,
 				'defaultCenter',
 			) as NativeObjectHandle;
-			// Its own queue, since the caller waits for JavaScript and the main thread must not.
+			// Its own queue, because the main thread must not wait for JavaScript.
 			const queue = objc.create('NSOperationQueue', 'init', []);
 			const block = objc.block({ returnType: 'void', args: ['object'] }, ((
 				notification: NativeObjectHandle,

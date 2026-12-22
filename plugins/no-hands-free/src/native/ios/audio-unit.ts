@@ -1,18 +1,17 @@
+// Makes calls use Apple's plain audio unit (RemoteIO). Discord uses the voice unit, which forces hands-free.
+// Exports: createAudioUnitSwap
+
 import type { NativeBridge, NativePointer } from '@unbound-app/api/native';
 
-/** Decides which audio unit Discord gets when it starts a call. */
 export type AudioUnitSwap = {
-	/** Gives the next call a plain unit. Returns `false`, changing nothing, when this Discord can't be swapped. */
 	enable(): boolean;
-	/** Gives calls Apple's voice unit again. */
 	disable(): void;
-	/** How many imports were repointed; `0` while the swap is off. */
 	imports(): number;
 };
 
 const LOOKUP = 'AudioComponentFindNext';
 
-// An AudioComponentDescription is five 32-bit fields: type, subtype, maker, then flags and mask, which stay 0.
+// AudioComponentDescription: type, subtype, maker, flags, mask.
 const DESCRIPTION_BYTES = 20;
 const REMOTE_IO = ['auou', 'rioc', 'appl'];
 
@@ -43,20 +42,9 @@ function findRemoteIO({ ffi }: NativeBridge): NativePointer | null {
 	}
 }
 
-/**
- * @description Swaps the audio unit of calls. Discord uses Apple's voice unit, and iOS puts any app using it into voice
- * chat mode, which has no A2DP. The plain RemoteIO unit has no such rule.
- *
- * Discord finds its unit through `AudioComponentFindNext`, so that import is pointed at a function that always answers
- * RemoteIO. It can't be a JavaScript callback: those answer NULL when JavaScript is busy for 100 ms, which would leave
- * the call silent. `std::get_unexpected` is a native function that returns whatever `std::set_unexpected` stored, and
- * C++ has no other use for that slot since exception specifications were removed.
- *
- * `ffi.rebind` repoints Apple's frameworks too, which changes nothing in them: on iPhones they jump to each other
- * directly (`StubOptimizer` in Apple's dyld). They do count as slots, so slots alone don't prove Discord was swapped.
- * @param native The plugin's native bridge.
- * @returns The swap, off until enabled.
- */
+// Discord finds its unit with AudioComponentFindNext. That gets swapped for get_unexpected, a C++ function that
+// returns whatever set_unexpected stored, here RemoteIO. A JavaScript callback returns nothing when JavaScript
+// is busy, and the call would be silent.
 export function createAudioUnitSwap(native: NativeBridge): AudioUnitSwap {
 	const { ffi } = native;
 	let imports = 0;
@@ -86,6 +74,7 @@ export function createAudioUnitSwap(native: NativeBridge): AudioUnitSwap {
 			ffi.restore(LOOKUP);
 			store(previous);
 		};
+		// Counts Apple's own frameworks too, so it doesn't prove that Discord was swapped.
 		imports = ffi.rebind(LOOKUP, answer).slots;
 
 		if (!imports) disable();
@@ -93,7 +82,7 @@ export function createAudioUnitSwap(native: NativeBridge): AudioUnitSwap {
 		return imports > 0;
 	}
 
-	// A reload of Discord's JavaScript during a call leaves the swap on.
+	// In case Discord's JavaScript reloaded during a call.
 	ffi.restore(LOOKUP);
 
 	return { enable, disable, imports: () => imports };

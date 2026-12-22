@@ -1,3 +1,6 @@
+// The native code, for iPhone only.
+// Exports: openSession, createUnitSwap, openPlayer
+
 import { definePlatform, type NativeBridge } from '@unbound-app/api/native';
 
 import { openAudioSession, type AudioSession } from '~/native/ios/audio-session';

@@ -1,3 +1,6 @@
+// The messages the plugin shows.
+// Exports: tell (calls), tellTest (mic test)
+
 import { toasts } from '@unbound-app/api';
 import { format, messages } from '@unbound-app/i18n';
 import { settings } from '@unbound-app/settings';
@@ -52,18 +55,11 @@ function show(wording: Wording) {
 	toasts.show({ id: addon.id, icon: 'HeadphonesIcon', ...wording });
 }
 
-/**
- * @description Shows what changed in a toast that replaces the last one, unless the user turned messages off.
- * @param news What changed.
- */
 export function tell(news: News): void {
 	if (settings.notify) show(wording(news));
 }
 
-/**
- * @description Leads the user through a mic test, also with messages turned off: they asked for it.
- * @param news Where the test is.
- */
+// Also with messages turned off, since the user started the test.
 export function tellTest(news: TestNews): void {
 	show(testWording(news));
 }

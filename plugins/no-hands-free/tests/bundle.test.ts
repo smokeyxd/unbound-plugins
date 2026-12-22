@@ -1,3 +1,5 @@
+// Tests the built file. A bundler update once left the whole plugin out of it, without an error.
+
 import { native, toasts } from '@unbound-app/api/testing';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -13,7 +15,7 @@ type BuiltPlugin = {
 	SettingsPanel(): { props: { actions: Record<string, () => Promise<void>> } };
 };
 
-// The build turns the settings and i18n modules into `define` and `createLocales`, which the test preset doesn't fake.
+// The build adds define and createLocales, which the test preset doesn't have.
 const client = {
 	...unbound,
 	i18n: {
@@ -33,14 +35,12 @@ const client = {
 	},
 };
 
-/** Evaluates the built file the way the client does. */
 function loadBundle(): BuiltPlugin {
 	if (!existsSync(BUNDLE)) throw new Error('Run `bun run build` before the tests.');
 
 	return new Function('unbound', `return ${readFileSync(BUNDLE, 'utf8')}`)(client).__load();
 }
 
-/** Starts the built plugin on a simulated iPhone. */
 function startBundle(phone: ReturnType<typeof createPhone>): BuiltPlugin {
 	const plugin = loadBundle();
 
@@ -54,7 +54,6 @@ function startBundle(phone: ReturnType<typeof createPhone>): BuiltPlugin {
 	return plugin;
 }
 
-// The other tests run the source. A bundler update once dropped the whole plugin from this file, without an error.
 test('the built file keeps AirPods in full quality for a call, and hangs up', async () => {
 	const phone = createPhone();
 	const plugin = startBundle(phone);

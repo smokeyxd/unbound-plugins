@@ -1,3 +1,6 @@
+// Starts and stops the plugin.
+// Exports: start, stop
+
 import { storage } from '@unbound-app/api';
 import type { PluginContext } from '@unbound-app/api/native';
 import { settings } from '@unbound-app/settings';
@@ -49,6 +52,6 @@ export async function stop() {
 	audio = undefined;
 	running.micTest = undefined;
 
-	// Its timers go when this returns, and then Discord would record on.
+	// Otherwise Discord would keep recording.
 	await micTest?.ended();
 }

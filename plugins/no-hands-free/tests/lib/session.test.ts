@@ -1,3 +1,5 @@
+// Tests the audio session setups.
+
 import { describe, expect, test } from 'bun:test';
 
 import { allowHandsFree, fullQuality } from '~/lib/session';

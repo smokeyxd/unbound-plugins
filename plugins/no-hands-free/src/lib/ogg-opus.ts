@@ -1,4 +1,7 @@
-// Opus decodes at 48 kHz whatever was recorded, so its frames are counted at that rate.
+// Moves Discord's recordings from Ogg to CAF, because iOS doesn't play every Ogg file. Nothing is re-encoded.
+// Exports: oggOpusToCaf
+
+// Opus counts time at 48 kHz, whatever was recorded.
 const RATE = 48_000;
 const FRAMES_PER_MS = RATE / 1000;
 
@@ -27,7 +30,7 @@ function join(parts: readonly Uint8Array[]): Uint8Array {
 	return joined;
 }
 
-/** Reads the packets out of an Ogg file, laid out as RFC 3533 says: pages of segments, where one below 255 bytes ends a packet. */
+// RFC 3533
 function readPackets(ogg: Uint8Array): Uint8Array[] {
 	const packets: Uint8Array[] = [];
 	let open: Uint8Array[] = [];
@@ -53,7 +56,7 @@ function readPackets(ogg: Uint8Array): Uint8Array[] {
 	return packets;
 }
 
-/** Counts the frames in an Opus packet from its first byte, or its first two, as RFC 6716 section 3.1 says. */
+// RFC 6716, section 3.1
 function countFrames(packet: Uint8Array): number {
 	const [first = 0, second = 0] = packet;
 	const config = first >> 3;
@@ -68,7 +71,6 @@ function countFrames(packet: Uint8Array): number {
 	return ms * count * FRAMES_PER_MS;
 }
 
-/** CAF's variable-length integer: seven bits a byte, highest first, with the top bit set on all but the last. */
 function variableLength(value: number): number[] {
 	const bytes = [value & 0x7f];
 
@@ -77,7 +79,7 @@ function variableLength(value: number): number[] {
 	return bytes;
 }
 
-/** Everything in CAF is big-endian. Its 64-bit sizes and counts fit in the lower half here. */
+// CAF is big-endian and has 64-bit sizes. The upper half stays 0 here.
 function chunk(type: string, content: Uint8Array): Uint8Array {
 	const size = new DataView(new ArrayBuffer(8));
 
@@ -86,14 +88,6 @@ function chunk(type: string, content: Uint8Array): Uint8Array {
 	return join([ascii(type), new Uint8Array(size.buffer), content]);
 }
 
-/**
- * @description Moves a recording from an Ogg file, which is what Discord makes, into Apple's own CAF. iOS has long played
- * Opus from CAF, while Ogg depends on its version and even on how long the recording is. The sound is the same: nothing
- * is decoded.
- * @param ogg The recording.
- * @param skipMs How much to leave out at the start.
- * @returns The CAF file, or `undefined` when it isn't Opus in Ogg.
- */
 export function oggOpusToCaf(ogg: Uint8Array, skipMs = 0): Uint8Array | undefined {
 	// The second packet holds tags.
 	const [head, , ...recorded] = readPackets(ogg);
@@ -119,7 +113,7 @@ export function oggOpusToCaf(ogg: Uint8Array, skipMs = 0): Uint8Array | undefine
 	const rate = new DataView(new ArrayBuffer(8));
 	const format = new DataView(new ArrayBuffer(20));
 
-	// The flags, bytes per packet and bits per channel stay 0: they vary, or don't apply to Opus.
+	// The other fields stay 0. They don't apply to Opus.
 	rate.setFloat64(0, RATE);
 	format.setUint32(8, constant);
 	format.setUint32(12, head[HEAD_CHANNELS]!);
@@ -136,12 +130,12 @@ export function oggOpusToCaf(ogg: Uint8Array, skipMs = 0): Uint8Array | undefine
 	]);
 
 	return join([
-		// The type, version 1, no flags.
+		// Version 1, no flags.
 		ascii('caff'),
 		Uint8Array.of(0, 1, 0, 0),
 		chunk('desc', join([new Uint8Array(rate.buffer), ascii('opus'), new Uint8Array(format.buffer)])),
 		chunk('pakt', join([new Uint8Array(table.buffer), Uint8Array.from(entries)])),
-		// The sound comes after the number of times it was edited.
+		// Edit count, then the sound.
 		chunk('data', join([new Uint8Array(4), ...packets])),
 	]);
 }

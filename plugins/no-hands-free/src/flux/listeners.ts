@@ -1,16 +1,14 @@
+// Tells the plugin when a call starts, connects and ends.
+// Exports: listenToCalls
+
 import { flux } from '@unbound-app/api';
 
 import type { CallAudio } from '~/lib/call-audio';
 
 const RTCConnectionStore = flux.getStore('RTCConnection');
 
-/**
- * @description Follows calls through Discord's voice connection, which exists exactly as long as a call does. The
- * selected voice channel would not do: Discord restores it at launch after the app was closed during a call. The first
- * `RTC_CONNECTION_STATE` of a call comes before Discord creates its audio, also when store changes are delayed.
- * @param audio What each event goes to.
- */
 export function listenToCalls(audio: CallAudio): void {
+	// Not the selected voice channel, since Discord restores that one at launch.
 	const follow = () => audio.setCall(RTCConnectionStore.getChannelId());
 
 	audio.begin(RTCConnectionStore.getChannelId());
@@ -18,6 +16,7 @@ export function listenToCalls(audio: CallAudio): void {
 	flux.onStoreChange(RTCConnectionStore, follow);
 
 	flux.onAction('RTC_CONNECTION_STATE', ({ state }) => {
+		// The store can be late, and this has to come before Discord starts the audio.
 		follow();
 
 		if (state === 'RTC_CONNECTED') audio.connected();

@@ -1,3 +1,5 @@
+// Tests the AirPods mic setting.
+
 import { commands, startPlugin, stopPlugin, toasts } from '@unbound-app/api/testing';
 import { settings } from '@unbound-app/settings';
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
@@ -93,7 +95,6 @@ describe('where iOS offers it', () => {
 		const phone = await joinCall({ airPodsMic: 'waits' });
 
 		phone.disconnectHeadphones();
-		// iOS leaves the mic with the iPhone then, whatever was chosen before.
 		phone.state.preferredMic = undefined;
 		phone.connectHeadphones();
 		await settled();
@@ -141,7 +142,6 @@ describe('where iOS does not', () => {
 		expect(phone.output()).toBe('BluetoothA2DPOutput');
 		expect(messages()).toEqual([WITHOUT_MIC]);
 
-		// Also when Discord has another go.
 		phone.discord.configure();
 		expect(phone.output()).toBe('BluetoothA2DPOutput');
 	});

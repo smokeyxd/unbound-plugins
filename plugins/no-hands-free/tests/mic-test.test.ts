@@ -1,3 +1,5 @@
+// Tests the "Test your mic" button.
+
 import { logs, startPlugin, stopPlugin, toasts } from '@unbound-app/api/testing';
 import { settings } from '@unbound-app/settings';
 import { describe, expect, mock, test } from 'bun:test';
@@ -207,7 +209,6 @@ describe('when it fails', () => {
 			expect(phone.state.category).toBe('AVAudioSessionCategorySoloAmbient');
 			expect(phone.files.size).toBe(0);
 
-			// It can be tried again.
 			await testMic();
 			expect(titles().filter((title) => title === 'Getting your mic ready')).toHaveLength(2);
 		},

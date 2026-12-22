@@ -1,10 +1,12 @@
+// The mic test: records a few seconds and plays them back. A real call ends it early.
+// Exports: createMicTest
+
 import type { Recorder } from '~/flux/recorder';
 import type { CallAudio, Rehearsal } from '~/lib/call-audio';
 import { RECORD_MS, SETTLE_MS } from '~/lib/constants';
 import { wait } from '~/lib/wait';
 import type { Player } from '~/native/audio';
 
-/** What the user is told during a mic test. */
 export type TestNews =
 	| { step: 'PREPARING' | 'TALK' | 'TEST_IN_CALL' | 'TEST_FAILED' }
 	| { step: 'PLAYING'; mic: string; isSecondChoice: boolean };
@@ -16,25 +18,16 @@ type Parts = {
 	tell(news: TestNews): void;
 };
 
-/** Lets the user hear themselves. */
 export type MicTest = {
-	/** Runs the test, unless it is running. */
 	run(): Promise<void>;
-	/** Resolves once no test is running. Taking the audio away, with `audio.stop()`, makes one end early. */
 	ended(): Promise<void>;
 };
 
-// How often to look whether a call began.
+// How often to check for a call.
 const STEP_MS = 100;
-// Bluetooth plays a moment behind.
+// Bluetooth plays with a delay.
 const TAIL_MS = 400;
 
-/**
- * @description Creates a mic test: it records a few seconds the way a call would, and plays them back. A call that begins
- * in the meantime ends it.
- * @param parts The audio of calls, Discord's recorder, a player, and how to reach the user.
- * @returns The test.
- */
 export function createMicTest({ audio, recorder, player, tell }: Parts): MicTest {
 	let current: Promise<void> | undefined;
 
@@ -68,7 +61,7 @@ export function createMicTest({ audio, recorder, player, tell }: Parts): MicTest
 
 		if (!file) throw new Error("Discord didn't hand over its recording.");
 
-		// What was recorded while iOS was still switching isn't part of the test.
+		// Skips what was recorded while iOS was still switching.
 		return { file, mic, skipMs: talkedAt - startedAt };
 	}
 
@@ -76,7 +69,7 @@ export function createMicTest({ audio, recorder, player, tell }: Parts): MicTest
 		const { file, mic, skipMs } = await record(rehearsal);
 
 		try {
-			// Discord ends its audio in the background, which would end what plays too.
+			// Discord closes its audio late, which would cut off the playback.
 			await waitUnlessOver(SETTLE_MS, rehearsal);
 
 			if (rehearsal.isOver()) return;

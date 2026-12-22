@@ -1,3 +1,5 @@
+// Tests calls: which device plays the sound, and in what quality.
+
 import { commands, logs, startPlugin, stopPlugin, toasts } from '@unbound-app/api/testing';
 import { settings } from '@unbound-app/settings';
 import { afterEach, describe, expect, mock, setSystemTime, test } from 'bun:test';
@@ -21,7 +23,6 @@ async function withPlugin(options?: PhoneOptions) {
 	return phone;
 }
 
-/** A phone whose first call is over, so the plugin knows what Discord asks for in calls. */
 async function withUsedPlugin(options?: PhoneOptions) {
 	const phone = await withPlugin(options);
 
@@ -103,7 +104,6 @@ describe('after a call', () => {
 		await phone.discord.join();
 		await settled();
 		expect(titles()).toEqual(['Back to hands-free']);
-		// Discord's engine never resets it here.
 		phone.state.channel = undefined;
 		phone.emitCallChange();
 		await settled();
@@ -458,7 +458,6 @@ describe('when it cannot work', () => {
 		expect(phone.output()).toBe('BluetoothHFP');
 		expect(titles()).toEqual(['Back to hands-free']);
 
-		// Discord has its session back.
 		phone.discord.setMode(MODES.VIDEO_CHAT);
 		expect(phone.state.mode).toBe(MODES.VIDEO_CHAT);
 	});
