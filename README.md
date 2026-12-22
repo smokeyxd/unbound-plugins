@@ -12,13 +12,17 @@ Tested on an iPhone 13 Pro (iOS 26.5) with AirPods Pro 3. The experimental AirPo
 
 ### Install
 
-In Unbound, open **Plugins**, tap **+**, then **Install from URL**, and paste:
+It isn't on the Unbound Marketplace yet. While it waits for approval, you can install it with this link:
 
 ```
 https://raw.githubusercontent.com/smokeyxd/unbound-plugins/main/plugins/no-hands-free/dist/manifest.json
 ```
 
-Turn it on and allow direct native access. To update, paste the link again and restart Discord. Needs Unbound loader 1.5.0 or newer.
+1. In Unbound, open **Plugins**, tap **+**, then **Install from URL**.
+2. Paste the link.
+3. Turn the plugin on and allow direct native access.
+
+It doesn't update by itself this way. To update, paste the link again and restart Discord. It needs Unbound loader 1.5.0 or newer.
 
 ### How it works
 
