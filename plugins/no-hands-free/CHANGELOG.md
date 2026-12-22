@@ -1,20 +1,32 @@
 # Changelog
 
-## 1.1.0
+## [1.1.0] - 2026-12-22
 
-- New button in the settings: **Test your mic** records 5 seconds the way a call does, and plays them back.
-- New setting, off by default: **Use the AirPods mic**. It needs iOS 26 and newer AirPods, and Apple doesn't support it in the EU. Where it doesn't work, your iPhone's mic is used.
-- Fixed calls going without any noise suppression when Voice Isolation is picked in Control Center.
-- Fixed your iPhone's sound sometimes staying set up for a call after you hung up.
-- Fixed calls that could start without sound or mic when iOS refused the plugin's first try.
-- `/audio-status` also shows the headphones' mic, the mic mode and Krisp.
+### Added
 
-## 1.0.1
+- Test your mic, a button in the settings that records 5 seconds like a call does and plays them back.
+- Use the AirPods mic, an experimental setting that is off by default. It needs iOS 26 and newer AirPods, and Apple doesn't support it in the EU.
+- /audio-status shows the headphones' mic, the mic mode and Krisp.
 
-- Fixed Discord crashing when you leave or switch calls.
-- Discord can no longer switch your headphones back to hands-free during a call.
-- `/audio-status` also shows the version and how your mic is recorded.
+### Fixed
 
-## 1.0.0
+- Calls had no noise suppression with Voice Isolation picked in Control Center.
+- The iPhone sometimes stayed in call audio after hanging up.
+- Calls could start without sound or mic when iOS refused the plugin's setup.
 
-- First version.
+## [1.0.1] - 2026-12-22
+
+### Added
+
+- /audio-status shows the version and how your mic is recorded.
+
+### Fixed
+
+- Discord crashed when leaving or switching calls.
+- Discord could switch headphones back to hands-free during a call.
+
+## [1.0.0] - 2026-12-22
+
+### Added
+
+- First release.
