@@ -6,7 +6,7 @@ import { createPhone, MODES, OPTIONS, type PhoneOptions } from './helpers/iphone
 
 const SETTLE_MS = 5;
 
-mock.module('~/lib/constants', () => ({ SETTLE_MS }));
+mock.module('~/lib/constants', () => ({ SETTLE_MS, RECORD_MS: 20, PATIENCE_MS: 50 }));
 
 const settled = () => Bun.sleep(SETTLE_MS * 6);
 const titles = () => toasts.shown.map(({ title }) => title);
@@ -78,6 +78,169 @@ describe('hanging up', () => {
 		expect(phone.output()).toBe('BluetoothA2DPOutput');
 		expect(titles()).toEqual(['Full quality is on', 'Full quality is on']);
 	});
+});
+
+describe('after a call', () => {
+	const IDLE = { category: 'AVAudioSessionCategorySoloAmbient', mode: MODES.DEFAULT, options: 0 };
+
+	test.each([false, true])(
+		'the session is as it was before (engine first: %p)',
+		async (engineIsFirst) => {
+			const phone = await withPlugin();
+
+			await phone.discord.join();
+			await settled();
+			await phone.discord.leave({ engineIsFirst });
+			await settled();
+
+			expect(phone.state).toMatchObject(IDLE);
+		},
+	);
+
+	test('it is after a call that went back to hands-free too', async () => {
+		const phone = await withPlugin({ refusesA2dp: true });
+
+		await phone.discord.join();
+		await settled();
+		expect(titles()).toEqual(['Back to hands-free']);
+		// Discord's engine never resets it here.
+		phone.state.channel = undefined;
+		phone.emitCallChange();
+		await settled();
+
+		expect(phone.state).toMatchObject(IDLE);
+	});
+
+	test('what Discord plays next is left alone', async () => {
+		const phone = await withPlugin();
+		const video = { category: 'AVAudioSessionCategoryPlayback', mode: MODES.DEFAULT, options: 0 };
+
+		await phone.discord.join();
+		await settled();
+		await phone.discord.leave({ engineIsFirst: true });
+		phone.discord.play();
+		await settled();
+
+		expect(phone.state).toMatchObject(video);
+	});
+
+	test('a call right after it is not disturbed, and ends the same way', async () => {
+		const phone = await withPlugin();
+
+		await phone.discord.join();
+		await settled();
+		await phone.discord.leave({ engineIsFirst: true });
+		await phone.discord.join({ channelId: '2' });
+		await settled();
+		expect(phone.output()).toBe('BluetoothA2DPOutput');
+		expect(phone.state.unit).toBe('rioc');
+
+		await phone.discord.leave({ engineIsFirst: true });
+		await settled();
+		expect(phone.state).toMatchObject(IDLE);
+	});
+
+	test('turning the plugin off at once does not leave it set up for a call', async () => {
+		const phone = await withPlugin();
+
+		await phone.discord.join();
+		await settled();
+		await phone.discord.leave({ engineIsFirst: true });
+		await stopPlugin();
+
+		expect(phone.state).toMatchObject(IDLE);
+	});
+});
+
+describe('with Voice Isolation picked in Control Center', () => {
+	test("Krisp stays on, since iOS can't filter these calls", async () => {
+		const phone = await withPlugin();
+
+		phone.state.micMode = 'voice_isolation';
+		await phone.discord.join();
+
+		expect(phone.state.krisp).toBe(true);
+	});
+
+	test('also in a call that went back to hands-free, which has no voice unit either', async () => {
+		const phone = await withPlugin({ refusesA2dp: true });
+
+		phone.state.micMode = 'voice_isolation';
+		await phone.discord.join();
+		await settled();
+		expect(titles()).toEqual(['Back to hands-free']);
+		await phone.discord.reconnect();
+
+		expect(phone.state.unit).toBe('rioc');
+		expect(phone.state.krisp).toBe(true);
+	});
+
+	test('calls without headphones still leave it to iOS', async () => {
+		const phone = await withPlugin({ headphones: false });
+
+		phone.state.micMode = 'voice_isolation';
+		await phone.discord.join();
+
+		expect(phone.state.krisp).toBe(false);
+	});
+
+	test('Wide Spectrum keeps every sound in, as the user wants', async () => {
+		const phone = await withPlugin();
+
+		phone.state.micMode = 'wide_spectrum';
+		await phone.discord.join();
+
+		expect(phone.state.krisp).toBe(false);
+	});
+});
+
+test("a setup iOS refuses isn't held, so the call still gets Discord's own", async () => {
+	const phone = await withUsedPlugin();
+	let duringSetup: object = {};
+
+	await settled();
+	phone.state.refusals = 1;
+	await phone.discord.join({
+		configure() {
+			phone.discord.configure();
+			duringSetup = { ...phone.state };
+		},
+	});
+	expect(duringSetup).toMatchObject({ category: 'AVAudioSessionCategoryPlayAndRecord' });
+	await settled();
+
+	expect(phone.output()).toBe('BluetoothA2DPOutput');
+	expect(titles().at(-1)).toBe('Full quality is on');
+});
+
+test('a setup iOS refuses when the call connects is tried again', async () => {
+	const phone = await withPlugin();
+
+	await phone.discord.join({
+		configure() {
+			phone.state.busy = true;
+			phone.discord.configure();
+			phone.state.busy = false;
+			phone.state.refusals = 1;
+		},
+	});
+	expect(phone.output()).toBe('BluetoothHFP');
+	await settled();
+
+	expect(phone.output()).toBe('BluetoothA2DPOutput');
+	expect(titles()).toEqual(['Full quality is on']);
+});
+
+test('a mic something else chose stays chosen', async () => {
+	const phone = await withPlugin();
+
+	phone.state.preferredMic = 'USB mic';
+	await phone.discord.join();
+	await settled();
+	await phone.discord.leave();
+	await settled();
+
+	expect(phone.state.preferredMic).toBe('USB mic');
 });
 
 describe('with AirPods connected', () => {
@@ -451,6 +614,9 @@ test('/audio-status shows the route and the recording, only to the user', async 
 	for (const line of [
 		'output: BluetoothA2DPOutput',
 		'input: MicrophoneBuiltIn',
+		"headphones' mic: not wanted",
+		'mic mode: Standard picked, Standard applied',
+		'Krisp: on',
 		'recording: Bottom mic, 48000 Hz (asked 48000), 21.3 ms (asked 20.0), gain 0.50',
 		'session: AVAudioSessionCategoryPlayAndRecord, AVAudioSessionModeDefault, 0x21, held',
 		'audio unit swap: on, 1 imports',

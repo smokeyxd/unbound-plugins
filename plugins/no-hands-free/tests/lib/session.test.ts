@@ -13,6 +13,11 @@ describe('fullQuality', () => {
 	test("keeps Discord's other options", () => {
 		expect(fullQuality(0x5).options).toBe(0x21);
 	});
+
+	test("asks for the headphones' mic only when told to, whatever was asked before", () => {
+		expect(fullQuality(0x5, true).options).toBe(0x80021);
+		expect(fullQuality(0x80021).options).toBe(0x21);
+	});
 });
 
 describe('allowHandsFree', () => {

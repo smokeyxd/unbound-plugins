@@ -12,6 +12,7 @@ const MIX = 0x1;
 const HANDS_FREE = 0x4;
 const SPEAKER = 0x8;
 const A2DP = 0x20;
+const WELL_RECORDED = 0x80000;
 
 const LOOKUP = 'AudioComponentFindNext';
 const FOUR_CC = { vpio: 0x7670696f, rioc: 0x72696f63 };
@@ -19,8 +20,9 @@ const FOUR_CC = { vpio: 0x7670696f, rioc: 0x72696f63 };
 const SET_UP = 'setCategory:mode:options:error:';
 const SET_MODE = 'setMode:error:';
 
-export const OPTIONS = { MIX, HANDS_FREE, SPEAKER, A2DP };
+export const OPTIONS = { MIX, HANDS_FREE, SPEAKER, A2DP, WELL_RECORDED };
 export const MODES = { DEFAULT, VOICE_CHAT, VIDEO_CHAT };
+export const RECORDING_PATH = '/private/var/mobile/Containers/Data/tmp/my recording.ogg';
 
 type Unit = keyof typeof FOUR_CC;
 // UNKNOWN: native values are opaque to the plugin, and each fake below knows its own.
@@ -38,6 +40,20 @@ export type PhoneOptions = {
 	refusesA2dp?: boolean;
 	/** What Discord allows in calls. */
 	callOptions?: number;
+	/** An iOS from before 26, which knows nothing of recording well over Bluetooth. */
+	isOld?: boolean;
+	/**
+	 * What comes of asking for the AirPods' mic in high quality. iOS ignores it for other headphones and in the EU, and
+	 * may not even report that it was asked ("dropped"). "Refused" is what the documentation rules out. "Waits" is iOS
+	 * leaving the mic with the iPhone until it is chosen.
+	 */
+	airPodsMic?: 'works' | 'waits' | 'ignored' | 'dropped' | 'refused';
+	/** The recording Discord hands over, or none. */
+	recording?: Uint8Array;
+	/** Why a recording fails, if it does. */
+	recordingFails?: 'to start' | 'to start in time' | 'to end' | 'to play';
+	/** Discord leaves the session the way it was for a recording. */
+	leavesSession?: boolean;
 };
 
 /**
@@ -50,6 +66,11 @@ export function createPhone({
 	lockable = true,
 	refusesA2dp = false,
 	callOptions = MIX | HANDS_FREE,
+	isOld = false,
+	airPodsMic = 'ignored',
+	recording = new Uint8Array(),
+	recordingFails,
+	leavesSession = false,
 }: PhoneOptions = {}) {
 	const state = {
 		headphones,
@@ -61,16 +82,60 @@ export function createPhone({
 		channel: undefined as string | undefined,
 		/** JavaScript is stuck, so notifications are missed. */
 		busy: false,
+		/** The mic an app asked for. */
+		preferredMic: undefined as string | undefined,
+		/** How many setups iOS refuses from now on. */
+		refusals: 0,
+		/** How many it took. Each one can be heard as a gap. */
+		setups: 0,
+		/** The mic mode picked in Control Center, by Discord's name. */
+		micMode: 'standard',
+		/** Discord records outside a call. */
+		isRecording: false,
+		/** Whether Discord filters the call with Krisp. */
+		krisp: undefined as boolean | undefined,
 	};
 	const observers = new Set<(notification: NativeObjectHandle) => void>();
 	/** Everything sound came out of, in order. Even a moment in hands-free can be heard. */
 	const heard: string[] = [];
+	const files = new Map<string, Uint8Array>();
+	/** What Discord recorded outside calls, and with what. */
+	const recorded: { unit: Unit; mic: string; krisp: boolean }[] = [];
+	/** What an audio player played, and through what. */
+	const played: { data: Uint8Array; output: string }[] = [];
+	/** The audio players that play now. */
+	const playing = new Set<NativeObjectHandle>();
+
+	/**
+	 * iOS 26: "full-bandwidth audio in both input & output directions, if the Bluetooth route supports it". "It is currently
+	 * compatible only with mode AVAudioSessionModeDefault." On real AirPods it starts once something records.
+	 */
+	function recordsWell(): boolean {
+		const isAsked = Boolean(state.options & WELL_RECORDED) && state.category === PLAY_AND_RECORD;
+		const isChosen = airPodsMic === 'works' || state.preferredMic === 'AirPods Pro';
+
+		return (
+			isAsked &&
+			isChosen &&
+			offersMic() &&
+			!state.speakerForced &&
+			state.mode === DEFAULT &&
+			state.unit === 'rioc'
+		);
+	}
+
+	const offersMic = () =>
+		state.headphones && !isOld && (airPodsMic === 'works' || airPodsMic === 'waits');
 
 	function output(): string {
 		if (state.category !== PLAY_AND_RECORD)
 			return state.headphones ? 'BluetoothA2DPOutput' : 'Speaker';
 
 		if (state.speakerForced) return 'Speaker';
+
+		// Measured on iOS 27.3: with the AirPods' mic on, both ports are called hands-free, in high quality too.
+		// https://github.com/getroundhouse/roundhouse/blob/main/docs/reference/bluetooth-audio.md
+		if (recordsWell()) return 'BluetoothHFP';
 
 		// "When an app uses this Audio Unit without explicitly setting its mode to a chat variant, the session sets the
 		// voiceChat mode implicitly."
@@ -88,25 +153,34 @@ export function createPhone({
 		return 'Receiver';
 	}
 
+	const micName = () => (output() === 'BluetoothHFP' ? 'AirPods Pro' : 'iPhone Microphone');
+
+	function notify(reason: number) {
+		for (const observer of observers)
+			observer(native.objc.create('NSNotification', { reason }));
+	}
+
 	/** "A notification the system posts when its audio route changes." */
 	function settle(reason: number) {
-		const now = output();
+		const now = recordsWell() ? 'AirPods with their mic, in high quality' : output();
 
 		if (now === heard.at(-1)) return;
 
 		heard.push(now);
 
-		if (state.busy) return;
-
-		for (const observer of observers)
-			observer(native.objc.create('NSNotification', { reason }));
+		if (!state.busy) notify(reason);
 	}
 
 	function apply(category: string, mode: string, options: Any): boolean {
 		// Hands-free can only be allowed "if the audio session category is playAndRecord or record".
 		if (Number(options) & HANDS_FREE && category !== PLAY_AND_RECORD) return false;
+		if (Number(options) & WELL_RECORDED && (isOld || airPodsMic === 'refused')) return false;
+		if (state.refusals-- > 0) return false;
 
-		Object.assign(state, { category, mode, options: Number(options) });
+		const dropped = airPodsMic === 'dropped' ? WELL_RECORDED : 0;
+
+		Object.assign(state, { category, mode, options: Number(options) & ~dropped });
+		state.setups++;
 		settle(3);
 
 		return true;
@@ -147,12 +221,78 @@ export function createPhone({
 			'removeObserver:': (_self, block: Any) => void observers.delete(block),
 		},
 	});
+	if (!isOld) {
+		native.objc.registerClass('AVAudioSessionCapability', {
+			methods: {
+				isSupported: () => offersMic(),
+				isEnabled: () => recordsWell(),
+			},
+		});
+		native.objc.registerClass('AVAudioSessionPortExtensionBluetoothMicrophone', {
+			methods: { highQualityRecording: () => native.objc.create('AVAudioSessionCapability') },
+		});
+	}
+
+	native.objc.registerClass('AVAudioSessionPortDescription', {
+		methods: {
+			...(!isOld && {
+				/** "Nil for all ports for which this capability set doesn't apply." */
+				bluetoothMicrophoneExtension: (self) =>
+					native.objc.bridge.getIvar(self, 'name') === 'AirPods Pro'
+						? native.objc.create('AVAudioSessionPortExtensionBluetoothMicrophone')
+						: null,
+			}),
+		},
+	});
+	const port = (name: string) => native.objc.create('AVAudioSessionPortDescription', { name });
+
 	native.objc.registerClass('AVAudioSessionRouteDescription', {
 		methods: {
+			inputs: () => [port(micName())] as Any,
 			'valueForKeyPath:': (_self, path) =>
-				path === 'outputs.portType'
-					? [output()]
-					: [output() === 'BluetoothHFP' ? 'BluetoothHFP' : 'MicrophoneBuiltIn'],
+				({
+					'outputs.portType': [output()],
+					'inputs.portType': [
+						output() === 'BluetoothHFP' ? 'BluetoothHFP' : 'MicrophoneBuiltIn',
+					],
+					'inputs.portName': [micName()],
+				})[String(path)]!,
+		},
+	});
+	native.objc.registerClass('AVCaptureDevice', {
+		classMethods: {
+			preferredMicrophoneMode: () => (state.micMode === 'voice_isolation' ? 2 : 0),
+			activeMicrophoneMode: () => 0,
+		},
+	});
+	native.objc.registerClass('NSData', {
+		classMethods: {
+			'dataWithContentsOfFile:': (_self, path) => (files.get(String(path)) ?? null) as Any,
+		},
+	});
+	native.objc.registerClass('NSFileManager', {
+		classMethods: { defaultManager: () => native.objc.create('NSFileManager') },
+		methods: { 'removeItemAtPath:error:': (_self, path) => files.delete(String(path)) },
+	});
+	native.objc.registerClass('AVAudioPlayer', {
+		methods: {
+			'initWithData:error:'(self, data: Any) {
+				if (recordingFails === 'to play') throw new Error('objc.create returned nil');
+
+				native.objc.bridge.setIvar(self, 'data', data);
+
+				return self;
+			},
+			play(self) {
+				const data = native.objc.bridge.getIvar(self, 'data') as Any;
+
+				played.push({ data, output: output() });
+				playing.add(self);
+
+				return true;
+			},
+			duration: () => 0.02,
+			stop: (self) => void playing.delete(self),
 		},
 	});
 	native.objc.registerClass('AVAudioSessionDataSourceDescription', {
@@ -171,6 +311,21 @@ export function createPhone({
 			preferredIOBufferDuration: () => 0.02,
 			inputGain: () => 0.5,
 			inputDataSource: () => native.objc.create('AVAudioSessionDataSourceDescription'),
+			availableInputs: () => {
+				const isListed = state.options & HANDS_FREE || (state.options & WELL_RECORDED && offersMic());
+
+				return ['iPhone Microphone', ...(state.headphones && isListed ? ['AirPods Pro'] : [])].map(
+					port,
+				) as Any;
+			},
+			'setPreferredInput:error:': (_self, mic: Any) => {
+				state.preferredMic = mic
+					? String(native.objc.bridge.getIvar(mic, 'name'))
+					: undefined;
+				settle(4);
+
+				return true;
+			},
 			'overrideOutputAudioPort:error:': (_self, port) => {
 				state.speakerForced = Number(port) !== 0;
 				settle(4);
@@ -263,6 +418,7 @@ export function createPhone({
 		if (!found?.component) throw new Error('The call has no sound: no audio unit was found.');
 
 		state.unit = found.component;
+		settle(3);
 	}
 
 	/**
@@ -292,6 +448,42 @@ export function createPhone({
 		setUp(SET_UP, SOLO_AMBIENT, DEFAULT, 0);
 	}
 
+	/** `getEffectiveNoiseCancellation`: Discord leaves noise to iOS's mic modes. It asks its own store, patches included. */
+	const usesKrisp = () => {
+		const { getSystemMicrophoneMode } = unbound.flux.getStore('MediaEngine');
+
+		return !['voice_isolation', 'wide_spectrum'].includes(String(getSystemMicrophoneMode()));
+	};
+
+	const mediaEngine = {
+		async startLocalAudioRecording({ noiseCancellation }: { noiseCancellation: boolean }) {
+			if (recordingFails === 'to start') throw new Error('Failed to start local audio recording.');
+			if (recordingFails === 'to start in time') await Bun.sleep(80);
+
+			state.isRecording = true;
+			createUnit();
+			discord.configure();
+			recorded.push({ unit: state.unit!, mic: micName(), krisp: noiseCancellation });
+		},
+		stopLocalAudioRecording(callback: (file: string, ms: number) => void) {
+			state.isRecording = false;
+			recorded.at(-1)!.mic = micName();
+			if (!state.channel && !leavesSession) tearDown();
+			if (recordingFails === 'to end') return;
+
+			files.set(RECORDING_PATH, recording);
+			callback(`file://${encodeURI(RECORDING_PATH)}`, 1000);
+		},
+	};
+	const MediaEngine = {
+		getMediaEngine: () => mediaEngine,
+		getEchoCancellation: () => true,
+		getNoiseSuppression: () => false,
+		getAutomaticGainControl: () => true,
+		getNoiseCancellation: () => true,
+		getSystemMicrophoneMode: () => state.micMode,
+	};
+
 	const discord = {
 		/** Sets the session up on the engine's own thread. */
 		configure(mode = VOICE_CHAT, options = callOptions) {
@@ -317,6 +509,7 @@ export function createPhone({
 			await connectionState('RTC_CONNECTING');
 			createUnit();
 			configure();
+			state.krisp = usesKrisp();
 			if (storeIsLate) flux.emit('RTCConnection');
 			await connectionState('RTC_CONNECTED');
 		},
@@ -326,6 +519,7 @@ export function createPhone({
 			await connectionState('CONNECTING');
 			createUnit();
 			discord.configure();
+			state.krisp = usesKrisp();
 			await connectionState('RTC_CONNECTED');
 		},
 		/** A stream someone shares in the call has a connection of its own. */
@@ -339,6 +533,10 @@ export function createPhone({
 			flux.emit('RTCConnection');
 			if (!engineIsFirst) tearDown();
 		},
+		/** A video in the chat. */
+		play() {
+			setUp(SET_UP, 'AVAudioSessionCategoryPlayback', DEFAULT, 0);
+		},
 		/** Voice messages go through the media engine too, without a voice connection. */
 		recordVoiceMessage() {
 			createUnit();
@@ -346,21 +544,33 @@ export function createPhone({
 		},
 	};
 
-	flux.seed({ RTCConnection: { getChannelId: () => state.channel } });
+	flux.seed({ RTCConnection: { getChannelId: () => state.channel }, MediaEngine });
 	heard.push(output());
 
 	return {
 		state,
 		output,
 		heard,
+		recorded,
+		played,
+		playing,
+		files,
+		recordsWell,
 		discord,
 		/** What a plugin gets as `context.native`. */
 		native: {
 			ffi,
-			objc: { block: (_signature: Any, implementation: Any) => implementation } as Any,
+			objc: {
+				block: (_signature: Any, implementation: Any) => implementation,
+				data: (bytes: Any) => bytes,
+			} as Any,
 		},
 		/** iOS changes the session itself, as it may for a call it shows as a phone call. */
 		changeSession: (mode: string) => apply(PLAY_AND_RECORD, mode, callOptions),
+		/** iOS reports the route it already has, as it does while headphones switch. */
+		repeatRouteChange: () => notify(8),
+		/** JavaScript hears of the call's state, without anything happening to the audio. */
+		emitCallChange: () => flux.emit('RTCConnection'),
 		/** Discord's JavaScript starts anew. What the old one listened to doesn't reach anything any more. */
 		reloadJavaScript: () => observers.clear(),
 		connectHeadphones() {

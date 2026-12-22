@@ -2,6 +2,7 @@ import { definePlatform, type NativeBridge } from '@unbound-app/api/native';
 
 import { openAudioSession, type AudioSession } from '~/native/ios/audio-session';
 import { createAudioUnitSwap, type AudioUnitSwap } from '~/native/ios/audio-unit';
+import { createPlayer, type Player } from '~/native/ios/player';
 
 export const openSession: (native: NativeBridge) => AudioSession = definePlatform({
 	ios: openAudioSession,
@@ -9,4 +10,7 @@ export const openSession: (native: NativeBridge) => AudioSession = definePlatfor
 export const createUnitSwap: (native: NativeBridge) => AudioUnitSwap = definePlatform({
 	ios: createAudioUnitSwap,
 });
-export type { AudioSession, AudioUnitSwap };
+export const openPlayer: (native: NativeBridge) => Player = definePlatform({
+	ios: createPlayer,
+});
+export type { AudioSession, AudioUnitSwap, Player };

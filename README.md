@@ -4,9 +4,9 @@ Plugins for [Unbound](https://unbound.rip), a Discord mod for iPhone and Android
 
 ## No Hands Free
 
-Keeps AirPods and other Bluetooth headphones in full quality during Discord calls on iPhone, with the iPhone's mic instead of theirs. [What to know before using it](plugins/no-hands-free/ADDON.md).
+Keeps AirPods and other Bluetooth headphones in full quality during Discord calls on iPhone, with the iPhone's mic instead of theirs. A mic test in its settings plays back how you sound. [What to know before using it](plugins/no-hands-free/ADDON.md).
 
-> New, and tried on one iPhone so far, with iOS 26.5. Version 1.0.0 kept AirPods in full quality there, but crashed Discord when leaving a call. 1.0.1 should fix that and hasn't been tried on a phone yet.
+> New, and tried on one iPhone so far, an iPhone 13 Pro with iOS 26.5. Full quality works there. Version 1.0.0 crashed Discord when leaving a call; whether 1.0.1 ended that isn't confirmed yet. What 1.1.0 added has only been tried in tests.
 
 ### Install
 
@@ -30,9 +30,13 @@ Two things put headphones in hands-free mode, and changing only one isn't enough
 
 Once a call connects, the plugin checks where iOS really plays it. If that isn't the headphones in full quality, it allows hands-free again.
 
+iOS 26 can also [record from some AirPods in high quality](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/bluetoothhighqualityrecording) while they play, though not in the EU. With **Use the AirPods mic** on, the plugin asks for that too, and checks whether iOS did it.
+
 The first call after installing goes through hands-free for a moment, so the plugin can see what else Discord asks for, such as playing along with music.
 
-Outside calls nothing is changed.
+The mic test records through Discord's own voice engine with this same setup. Discord records Opus in an Ogg file, which not every iOS plays, so the plugin moves it into Apple's CAF format first.
+
+Outside calls and mic tests nothing is changed, and after them the audio session is put back to how it was.
 
 ## Development
 

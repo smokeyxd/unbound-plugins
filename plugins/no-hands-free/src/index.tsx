@@ -4,9 +4,13 @@ import { settings } from '@unbound-app/settings';
 
 import { registerStatus } from '~/commands';
 import { listenToCalls } from '~/flux/listeners';
+import { recorder } from '~/flux/recorder';
 import { createCallAudio, type CallAudio } from '~/lib/call-audio';
-import { tell } from '~/lib/tell';
-import { createUnitSwap, openSession } from '~/native/audio';
+import { createMicTest } from '~/lib/mic-test';
+import { running } from '~/lib/running';
+import { tell, tellTest } from '~/lib/tell';
+import { createUnitSwap, openPlayer, openSession } from '~/native/audio';
+import { keepKrisp } from '~/patches';
 
 const CALL_OPTIONS = 'callOptions';
 
@@ -23,14 +27,28 @@ export function start({ native }: PluginContext) {
 			set: (options) => bucket.set(CALL_OPTIONS, options),
 		},
 		everyCall: () => settings.everyCall,
+		headphonesMic: () => settings.headphonesMic,
 		tell,
+	});
+	running.micTest = createMicTest({
+		audio,
+		recorder,
+		player: openPlayer(native),
+		tell: tellTest,
 	});
 
 	listenToCalls(audio);
+	keepKrisp(audio);
 	registerStatus(audio);
 }
 
-export function stop() {
+export async function stop() {
+	const { micTest } = running;
+
 	audio?.stop();
 	audio = undefined;
+	running.micTest = undefined;
+
+	// Its timers go when this returns, and then Discord would record on.
+	await micTest?.ended();
 }

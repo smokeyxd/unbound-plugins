@@ -143,6 +143,12 @@ declare module '@unbound-app/settings' {
 		 * Also covers headphones that connect during a call. On the loudspeaker, others may hear an echo.
 		 */
 		everyCall: boolean;
+		/**
+		 * Use the AirPods mic (experimental)
+		 *
+		 * Needs iOS 26 and newer AirPods. Apple doesn't support it in the EU. Where it doesn't work, your iPhone's mic is used.
+		 */
+		headphonesMic: boolean;
 	};
 
 	/** Each setting and section by its dot-separated key. */
@@ -159,6 +165,12 @@ declare module '@unbound-app/settings' {
 		 * Also covers headphones that connect during a call. On the loudspeaker, others may hear an echo.
 		 */
 		"everyCall": boolean;
+		/**
+		 * Use the AirPods mic (experimental)
+		 *
+		 * Needs iOS 26 and newer AirPods. Apple doesn't support it in the EU. Where it doesn't work, your iPhone's mic is used.
+		 */
+		"headphonesMic": boolean;
 	};
 
 	/** Every setting and section by its dot-separated key; buttons and notices are not settings. */
@@ -167,10 +179,11 @@ declare module '@unbound-app/settings' {
 	export type SettingsEntry<K extends SettingKey> = SettingValues[K];
 
 	/** The functions src/actions.ts exports, which a `setting.button` can run. */
-	export type ActionName = never;
+	type Actions = typeof import('./actions');
+	export type ActionName = Extract<{ [K in keyof Actions]: Actions[K] extends () => void | Promise<void> ? K : never }[keyof Actions], string>;
 
 	/** The keys of the boolean settings, which `visibleWhen` and `disabledWhen` can name. */
-	export type BooleanSettingKey = "notify" | "everyCall";
+	export type BooleanSettingKey = "notify" | "everyCall" | "headphonesMic";
 
 	/** The plugin's settings. Assign a property, a section's too, to save it. */
 	export const settings: Settings;

@@ -1,5 +1,6 @@
 import { commands } from '@unbound-app/api';
 
+import { usesKrisp } from '~/flux/recorder';
 import type { CallAudio } from '~/lib/call-audio';
 
 /**
@@ -12,7 +13,7 @@ export function registerStatus(audio: CallAudio): void {
 			description: 'STATUS_DESC',
 			execute: () => ({
 				ephemeral: true,
-				content: `\`\`\`\n${audio.status().join('\n')}\n\`\`\``,
+				content: `\`\`\`\n${[...audio.status(), `Krisp: ${usesKrisp() ? 'on' : 'off'}`].join('\n')}\n\`\`\``,
 			}),
 		},
 	});

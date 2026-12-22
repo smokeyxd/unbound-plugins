@@ -15,7 +15,13 @@ type BuiltPlugin = {
 // The build turns the settings and i18n modules into `define` and `createLocales`, which the test preset doesn't fake.
 const client = {
 	...unbound,
-	i18n: { createLocales: (messages: object) => ({ messages, useMessages: () => messages }) },
+	i18n: {
+		createLocales: (messages: Record<string, string>) => ({
+			messages,
+			format: (key: string) => messages[key],
+			useMessages: () => messages,
+		}),
+	},
 	storage: {
 		...unbound.storage,
 		define: ({ properties }: { properties: Record<string, { default: unknown }> }) => ({

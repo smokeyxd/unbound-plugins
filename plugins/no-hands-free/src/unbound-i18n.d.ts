@@ -11,10 +11,22 @@ declare module '@unbound-app/i18n' {
 		readonly EVERY_CALL: string;
 		/** Also covers headphones that connect during a call. On the loudspeaker, others may hear an echo. */
 		readonly EVERY_CALL_SUBTITLE: string;
+		/** Use the AirPods mic (experimental) */
+		readonly HEADPHONES_MIC: string;
+		/** Needs iOS 26 and newer AirPods. Apple doesn't support it in the EU. Where it doesn't work, your iPhone's mic is used. */
+		readonly HEADPHONES_MIC_SUBTITLE: string;
+		/** Test your mic */
+		readonly TEST_MIC: string;
+		/** Records 5 seconds the way a call does, then plays them back. */
+		readonly TEST_MIC_SUBTITLE: string;
 		/** Full quality is on */
 		readonly ON: string;
 		/** Talk into your iPhone. The mic in your headphones is off. */
 		readonly ON_BODY: string;
+		/** The mic in your headphones is on too. */
+		readonly ON_WITH_MIC_BODY: string;
+		/** iOS doesn't offer the mic in your headphones here. Talk into your iPhone. */
+		readonly ON_WITHOUT_MIC_BODY: string;
 		/** Rejoin for full quality */
 		readonly REJOIN: string;
 		/** This call started without it. Leave and join again. */
@@ -31,12 +43,37 @@ declare module '@unbound-app/i18n' {
 		readonly UNSUPPORTED: string;
 		/** Calls stay in hands-free, as without the plugin. */
 		readonly UNSUPPORTED_BODY: string;
+		/** Getting your mic ready */
+		readonly PREPARING: string;
+		/** Don't talk yet. */
+		readonly PREPARING_BODY: string;
+		/** Talk now */
+		readonly TALK: string;
+		/** Recording for 5 seconds. */
+		readonly TALK_BODY: string;
+		/** This is how you sound in calls */
+		readonly PLAYING: string;
+		/** Recorded with: {mic}. */
+		readonly PLAYING_BODY: string;
+		/** Recorded with: {mic}. iOS doesn't offer the mic in your headphones here. */
+		readonly PLAYING_WITHOUT_MIC_BODY: string;
+		/** Leave your call first */
+		readonly TEST_IN_CALL: string;
+		/** Your mic can't be tested during a call. */
+		readonly TEST_IN_CALL_BODY: string;
+		/** The mic test didn't work */
+		readonly TEST_FAILED: string;
+		/** Try it again. If it keeps failing, restart Discord. */
+		readonly TEST_FAILED_BODY: string;
 		/** Shows how this call uses your headphones and mic */
 		readonly STATUS_DESC: string;
 	};
 
 	/** The placeholder values each message that has placeholders takes. */
-	export type FormatVars = Record<never, never>;
+	export type FormatVars = {
+		PLAYING_BODY: { mic: string | number };
+		PLAYING_WITHOUT_MIC_BODY: { mic: string | number };
+	};
 
 	/** Each message in the user's locale, falling back to en-US. */
 	export const messages: Messages;
