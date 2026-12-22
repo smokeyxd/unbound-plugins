@@ -6,7 +6,7 @@ Plugins for [Unbound](https://unbound.rip), a Discord mod for iPhone and Android
 
 Keeps AirPods and other Bluetooth headphones in full quality during Discord calls on iPhone, with the iPhone's mic instead of theirs. [What to know before using it](plugins/no-hands-free/ADDON.md).
 
-> Not tried on an iPhone yet. So far it runs against a simulated one, built from Apple's documentation.
+> New, and tried on one iPhone so far, with iOS 26.5. Version 1.0.0 kept AirPods in full quality there, but crashed Discord when leaving a call. 1.0.1 should fix that and hasn't been tried on a phone yet.
 
 ### Install
 
@@ -25,10 +25,12 @@ It needs version 1.5.0 or newer of the Unbound loader.
 
 Two things put headphones in hands-free mode, and changing only one isn't enough:
 
-1. Discord sets its audio session to voice chat mode and allows Bluetooth hands-free. The plugin changes those requests to the default mode with A2DP, the full quality profile.
+1. Discord sets its audio session to voice chat mode and allows Bluetooth hands-free. The plugin sets it to the default mode with A2DP, the full quality profile, and then holds it: until the call ends, Discord's own changes to the session do nothing.
 2. Discord records through Apple's voice processing unit, and iOS treats any app using it as being in voice chat mode. The plugin hands Discord the plain RemoteIO unit instead, for that call only.
 
 Once a call connects, the plugin checks where iOS really plays it. If that isn't the headphones in full quality, it allows hands-free again.
+
+The first call after installing goes through hands-free for a moment, so the plugin can see what else Discord asks for, such as playing along with music.
 
 Outside calls nothing is changed.
 
@@ -40,6 +42,8 @@ bun run build
 bun run check
 bun run test
 ```
+
+Don't hook methods that report an `NSError` with `objc.hook`. The loader (1.13.2) frees that error before the caller gets it. The [crash report](https://github.com/marioparaschiv/unbound/issues/2673) of 1.0.0 points to exactly that.
 
 Build before testing: one test runs the built file. `dist` is committed because the install link points into it.
 

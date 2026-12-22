@@ -80,9 +80,6 @@ export function createAudioUnitSwap(native: NativeBridge): AudioUnitSwap {
 		const store = (pointer: NativePointer | null) =>
 			ffi.call(setAnswer, { returnType: 'pointer', args: ['pointer'] }, pointer);
 
-		// Reloading Discord's JavaScript can leave the last swap in place, and then nothing would be left to swap.
-		ffi.restore(LOOKUP);
-
 		const previous = store(remoteIO) as NativePointer | null;
 
 		undo = () => {
@@ -95,6 +92,9 @@ export function createAudioUnitSwap(native: NativeBridge): AudioUnitSwap {
 
 		return imports > 0;
 	}
+
+	// A reload of Discord's JavaScript during a call leaves the swap on.
+	ffi.restore(LOOKUP);
 
 	return { enable, disable, imports: () => imports };
 }

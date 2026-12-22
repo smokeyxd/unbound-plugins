@@ -1,116 +1,113 @@
 import type { NativeBridge, NativeObjectHandle } from '@unbound-app/api/native';
 
-import { DEFAULT_MODE, type SessionConfig } from '~/lib/session';
-
-/** Changes what Discord asks of the session before iOS sees it. */
-export type Rewrite = (asked: Partial<SessionConfig>) => Partial<SessionConfig>;
+import { isSameConfig, type SessionConfig } from '~/lib/session';
+import { createSetupLock } from '~/native/ios/setup-lock';
 
 /** Discord's `AVAudioSession`. */
 export type AudioSession = {
 	read(): SessionConfig;
 	write(config: SessionConfig): void;
+	/** Sets the session up and keeps it that way until `release`, whatever Discord asks for. */
+	hold(config: SessionConfig): void;
+	/** Lets Discord set the session up again. */
+	release(): void;
+	/** Whether Discord's setups are being ignored. */
+	isHeld(): boolean;
 	/** The port types sound comes out of, such as `BluetoothA2DPOutput`. */
 	outputs(): string[];
 	/** The port types sound is recorded from, such as `MicrophoneBuiltIn`. */
 	inputs(): string[];
+	/** How sound is recorded, to find out why a mic sounds wrong. */
+	recording(): string;
 	/** Undoes a forced loudspeaker. */
 	releaseSpeaker(): void;
-	/** Runs `rewrite` before each setup Discord makes, on any thread. Returns how many setters it covers. */
-	hookSetters(rewrite: Rewrite): number;
 	/** Calls `listener` with iOS's reason after each route change. Returns a remover. */
 	onRouteChange(listener: (reason: number) => void): () => void;
 };
-
-type Setter = { selector: string; category?: number; mode?: number; options?: number };
-
-// Every way to set up a session, with the index of each part in its arguments.
-const SETTERS: Setter[] = [
-	{ selector: 'setCategory:withOptions:error:', category: 0, options: 1 },
-	{ selector: 'setCategory:mode:options:error:', category: 0, mode: 1, options: 2 },
-	{
-		selector: 'setCategory:mode:routeSharingPolicy:options:error:',
-		category: 0,
-		mode: 1,
-		options: 3,
-	},
-	{ selector: 'setMode:error:', mode: 0 },
-];
 
 /**
  * @description Opens Discord's `AVAudioSession`.
  * @param native The plugin's native bridge.
  * @returns What the plugin reads and changes on it.
  */
-export function openAudioSession({ objc }: NativeBridge): AudioSession {
+export function openAudioSession(native: NativeBridge): AudioSession {
+	const { objc } = native;
+	const setups = createSetupLock(native);
 	const session = objc.call(
 		objc.getClass('AVAudioSession')!,
 		'sharedInstance',
 	) as NativeObjectHandle;
+	let held = false;
+
+	const get = (property: string) => objc.invoke(session, property, []);
 
 	function ports(direction: 'inputs' | 'outputs'): string[] {
-		const route = objc.invoke(session, 'currentRoute', []) as NativeObjectHandle | null;
+		const route = get('currentRoute') as NativeObjectHandle | null;
 
 		return route
 			? (objc.invoke(route, 'valueForKeyPath:', [`${direction}.portType`]) as string[])
 			: [];
 	}
 
+	function read(): SessionConfig {
+		return {
+			category: String(get('category')),
+			mode: String(get('mode')),
+			options: Number(get('categoryOptions')),
+		};
+	}
+
+	function write({ category, mode, options }: SessionConfig) {
+		const accepted = objc.invoke(session, 'setCategory:mode:options:error:', [
+			category,
+			mode,
+			options,
+			null,
+		]);
+
+		if (!accepted) logger.warn(`iOS refused ${category}, ${mode}, options ${options}.`);
+	}
+
+	function release() {
+		setups.unlock();
+		held = false;
+	}
+
 	return {
-		read: () => ({
-			category: String(objc.invoke(session, 'category', [])),
-			mode: String(objc.invoke(session, 'mode', [])),
-			options: Number(objc.invoke(session, 'categoryOptions', [])),
-		}),
+		read,
+		write,
 
-		write({ category, mode, options }) {
-			const accepted = objc.invoke(session, 'setCategory:mode:options:error:', [
-				category,
-				mode,
-				options,
-				null,
-			]);
+		hold(config) {
+			release();
 
-			if (!accepted) logger.warn(`iOS refused ${category}, ${mode}, options ${options}.`);
+			if (!isSameConfig(read(), config)) write(config);
+
+			// Asking for the mode it already has proves the lock answers, and changes nothing if it doesn't.
+			held = setups.lock() && objc.invoke(session, 'setMode:error:', [config.mode, null]) === true;
+
+			if (!held) release();
 		},
 
+		release,
+		isHeld: () => held,
 		outputs: () => ports('outputs'),
 		inputs: () => ports('inputs'),
 
-		releaseSpeaker() {
-			objc.invoke(session, 'overrideOutputAudioPort:error:', [0, null]);
+		recording() {
+			const source = get('inputDataSource') as NativeObjectHandle | null;
+			const name = source ? objc.invoke(source, 'dataSourceName', []) : 'default';
+			const milliseconds = (property: string) => (Number(get(property)) * 1000).toFixed(1);
+
+			return [
+				`${name} mic`,
+				`${get('sampleRate')} Hz (asked ${get('preferredSampleRate')})`,
+				`${milliseconds('IOBufferDuration')} ms (asked ${milliseconds('preferredIOBufferDuration')})`,
+				`gain ${Number(get('inputGain')).toFixed(2)}`,
+			].join(', ');
 		},
 
-		hookSetters(rewrite) {
-			// A hook can only pass on an NSString it holds; a JavaScript string would arrive as nil.
-			const defaultMode = objc.create('NSString', 'initWithString:', [DEFAULT_MODE]);
-			let hooked = 0;
-
-			for (const { selector, category, mode, options } of SETTERS) {
-				try {
-					objc.hook('AVAudioSession', selector, {
-						before(context) {
-							const { args } = context;
-							const asked: Partial<SessionConfig> = {
-								...(category !== undefined && { category: String(args[category]) }),
-								...(mode !== undefined && { mode: String(args[mode]) }),
-								...(options !== undefined && { options: Number(args[options]) }),
-							};
-							const wanted = rewrite(asked);
-
-							if (mode !== undefined && wanted.mode !== asked.mode)
-								context.replaceObjectArgument(mode, defaultMode);
-							if (options !== undefined && wanted.options !== asked.options)
-								context.replaceArgument(options, wanted.options);
-						},
-					});
-					hooked++;
-				} catch (error) {
-					// The plugin still corrects the session after Discord sets it up.
-					logger.info(`Could not hook ${selector}:`, error);
-				}
-			}
-
-			return hooked;
+		releaseSpeaker() {
+			objc.invoke(session, 'overrideOutputAudioPort:error:', [0, null]);
 		},
 
 		onRouteChange(listener) {

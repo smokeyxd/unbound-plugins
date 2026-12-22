@@ -20,10 +20,6 @@ export function listenToCalls(audio: CallAudio): void {
 	flux.onAction('RTC_CONNECTION_STATE', ({ state }) => {
 		follow();
 
-		if (state !== 'RTC_CONNECTED') return;
-
-		audio
-			.connected()
-			.catch((error: unknown) => logger.error('Failed to check the call:', error));
+		if (state === 'RTC_CONNECTED') audio.connected();
 	});
 }

@@ -5,7 +5,7 @@ import {
 	fullQuality,
 	HANDS_FREE_PORT,
 	hasHeadphones,
-	isSameConfig,
+	PLAY_AND_RECORD,
 } from '~/lib/session';
 import type { AudioSession, AudioUnitSwap } from '~/native/audio';
 
@@ -15,6 +15,8 @@ export type News = 'ON' | 'REJOIN' | 'DISCONNECTED' | 'GAVE_UP' | 'UNSUPPORTED';
 type Parts = {
 	session: AudioSession;
 	unit: AudioUnitSwap;
+	/** The session options Discord uses in calls, remembered between launches. */
+	callOptions: { get(): number | undefined; set(options: number): void };
 	/** Whether calls without detected headphones are changed too. */
 	everyCall(): boolean;
 	tell(news: News): void;
@@ -27,14 +29,14 @@ export type CallAudio = {
 	/** Follows the call the user is in. A new one has to be set before Discord starts its audio. */
 	setCall(channelId: string | null | undefined): void;
 	/** Checks the call once Discord connected it. */
-	connected(): Promise<void>;
+	connected(): void;
 	/** Lines describing the current state, to find out why a call sounds wrong. */
 	status(): string[];
 	stop(): void;
 };
 
-// Repairs this close together mean another part of the app keeps undoing them. It wins after a few. Repairs further
-// apart are ordinary, such as one for each camera turned on during a long call.
+// Hands-free coming back this often in a row means another part of the app insists on it, and wins after a few times.
+// Further apart it is ordinary, such as once for each camera turned on where the session can't be held.
 const FIGHT_MS = 10_000;
 const MAX_REPAIRS = 5;
 
@@ -45,10 +47,10 @@ const DEVICE_GONE = 2;
  * @description Runs calls without hands-free while Bluetooth headphones are connected. A call keeps the audio unit it
  * started with, so the choice is made when it starts and holds until it ends. Outside calls nothing is changed: voice
  * messages are recorded with the same engine and keep the headphones' mic.
- * @param parts The audio session, the audio unit swap, and how to reach the user.
+ * @param parts The audio session, the audio unit swap, what is remembered, and how to reach the user.
  * @returns The running fix.
  */
-export function createCallAudio({ session, unit, everyCall, tell }: Parts): CallAudio {
+export function createCallAudio({ session, unit, callOptions, everyCall, tell }: Parts): CallAudio {
 	let calling = false;
 	/** This call runs without hands-free. */
 	let active = false;
@@ -73,7 +75,15 @@ export function createCallAudio({ session, unit, everyCall, tell }: Parts): Call
 
 		active = unit.enable();
 
-		if (active || unsupported) return;
+		if (active) {
+			const options = callOptions.get();
+
+			if (headphones && options !== undefined) session.hold(fullQuality(options));
+
+			return;
+		}
+
+		if (unsupported) return;
 
 		unsupported = true;
 		logger.warn('Full quality skipped: this Discord finds its audio unit another way.');
@@ -83,32 +93,76 @@ export function createCallAudio({ session, unit, everyCall, tell }: Parts): Call
 	function end() {
 		calling = false;
 		active = false;
+		session.release();
 		unit.disable();
 	}
 
-	function repair() {
-		const current = session.read();
-		const wanted = fullQuality(current, headphones);
+	/** Puts the session in full quality. The first call ever has to show what else Discord asks for, so it waits for that. */
+	function takeOver() {
+		let options = callOptions.get();
 
-		if (!isSameConfig(current, wanted)) session.write(wanted);
+		if (options === undefined) {
+			const current = session.read();
+
+			if (current.category !== PLAY_AND_RECORD) return;
+
+			({ options } = current);
+			callOptions.set(options);
+		}
+
+		session.hold(fullQuality(options));
 	}
 
 	function giveUp() {
 		active = false;
 		logger.warn(`Gave up on this call: sound went to ${session.outputs().join(', ')}.`);
+		session.release();
 		session.write(allowHandsFree(session.read()));
 		tell('GAVE_UP');
 	}
 
-	function repairAgain() {
+	function repair() {
 		const now = Date.now();
 
 		repairs = now - repairedAt < FIGHT_MS ? repairs + 1 : 1;
 		repairedAt = now;
 
 		if (repairs > MAX_REPAIRS) giveUp();
-		else repair();
+		else takeOver();
 	}
+
+	async function check() {
+		const current = ++checks;
+		const isOver = () => current !== checks || !active || !headphones;
+
+		if (isOver()) return;
+
+		takeOver();
+
+		// From here on the loudspeaker is the user's choice, so reconnecting leaves it alone.
+		if (confirmed) return;
+
+		await wait();
+
+		if (isOver()) return;
+
+		if (!isFullQuality()) {
+			// Discord forces the loudspeaker when a call starts while the headphones are still switching.
+			session.releaseSpeaker();
+			takeOver();
+			await wait();
+
+			if (isOver()) return;
+		}
+
+		if (!isFullQuality()) return giveUp();
+
+		confirmed = true;
+		tell('ON');
+	}
+
+	const runCheck = () =>
+		void check().catch((error: unknown) => logger.error('Failed to check the call:', error));
 
 	function routeChanged(reason: number) {
 		if (!calling) return;
@@ -122,15 +176,15 @@ export function createCallAudio({ session, unit, everyCall, tell }: Parts): Call
 		if (!active) {
 			if (!had && headphones && !unsupported) tell('REJOIN');
 		} else if (had && !headphones) {
+			session.release();
 			tell('DISCONNECTED');
+		} else if (!had && headphones) {
+			runCheck();
 		} else if (outputs.includes(HANDS_FREE_PORT)) {
-			repairAgain();
+			repair();
 		}
 	}
 
-	const hooks = session.hookSetters((asked) =>
-		active ? fullQuality(asked, headphones) : asked,
-	);
 	const stopWatching = session.onRouteChange(routeChanged);
 
 	return {
@@ -148,48 +202,22 @@ export function createCallAudio({ session, unit, everyCall, tell }: Parts): Call
 			else end();
 		},
 
-		async connected() {
-			const check = ++checks;
-			const isOver = () => check !== checks || !active || !headphones;
-
-			if (!active) return;
-
-			// Discord's setup slips past the hooks when JavaScript was busy at that moment.
-			repair();
-
-			// From here on the loudspeaker is the user's choice, so reconnecting leaves it alone.
-			if (confirmed) return;
-
-			await wait();
-
-			if (isOver()) return;
-
-			if (!isFullQuality()) {
-				// Discord forces the loudspeaker when a call starts while the headphones are still switching.
-				session.releaseSpeaker();
-				repair();
-				await wait();
-
-				if (isOver()) return;
-			}
-
-			if (!isFullQuality()) return giveUp();
-
-			confirmed = true;
-			tell('ON');
-		},
+		connected: runCheck,
 
 		status() {
 			const { category, mode, options } = session.read();
+			const outputs = session.outputs();
 
 			return [
+				`version: ${addon.version}`,
 				`full quality: ${active ? 'on' : 'off'}${calling ? '' : ' (no call)'}`,
-				`headphones: ${hasHeadphones(session.outputs()) || headphones ? 'found' : 'not found'}`,
-				`output: ${session.outputs().join(', ') || 'none'}`,
+				`headphones: ${hasHeadphones(outputs) || headphones ? 'found' : 'not found'}`,
+				`output: ${outputs.join(', ') || 'none'}`,
 				`input: ${session.inputs().join(', ') || 'none'}`,
-				`session: ${category}, ${mode}, 0x${options.toString(16)}`,
+				`recording: ${session.recording()}`,
+				`session: ${category}, ${mode}, 0x${options.toString(16)}${session.isHeld() ? ', held' : ''}`,
 				`audio unit swap: ${unit.imports() ? `on, ${unit.imports()} imports` : 'off'}`,
-				`hooks: ${hooks}, repairs: ${repairs}`,
+				`repairs: ${repairs}`,
 			];
 		},
 

@@ -1,18 +1,9 @@
-/** How an `AVAudioSession` is set up. A setter may give only some of it. */
+/** How an `AVAudioSession` is set up. */
 export type SessionConfig = { category: string; mode: string; options: number };
 
-export const DEFAULT_MODE = 'AVAudioSessionModeDefault';
+export const PLAY_AND_RECORD = 'AVAudioSessionCategoryPlayAndRecord';
 export const A2DP_PORT = 'BluetoothA2DPOutput';
 export const HANDS_FREE_PORT = 'BluetoothHFP';
-
-const PLAY_AND_RECORD = 'AVAudioSessionCategoryPlayAndRecord';
-
-// iOS allows hands-free by itself in these modes, whatever the options say.
-const CALL_MODES = [
-	'AVAudioSessionModeVoiceChat',
-	'AVAudioSessionModeVideoChat',
-	'AVAudioSessionModeGameChat',
-];
 
 // Bits of AVAudioSessionCategoryOptions.
 const ALLOW_HANDS_FREE = 0x4;
@@ -20,26 +11,17 @@ const DEFAULT_TO_SPEAKER = 0x8;
 const ALLOW_A2DP = 0x20;
 
 /**
- * @description Changes a session setup so Bluetooth headphones keep playing over A2DP while the iPhone's mic records.
- * @param config What Discord asked for. Parts it left out stay out.
- * @param headphones Whether Bluetooth headphones are connected. The speaker option beats them, so it goes only then.
- * @returns The setup to use instead.
+ * @description Builds the setup in which Bluetooth headphones play over A2DP while the iPhone's mic records. It is in
+ * the default mode because iOS allows hands-free by itself in the chat modes, and prefers it.
+ * @param options What Discord allows in calls. Its other choices, such as playing along with music, are kept.
+ * @returns The setup.
  */
-export function fullQuality<Config extends Partial<SessionConfig>>(
-	config: Config,
-	headphones: boolean,
-): Config {
-	const next = { ...config };
-
-	if (config.mode !== undefined && CALL_MODES.includes(config.mode)) next.mode = DEFAULT_MODE;
-
-	if (config.category === PLAY_AND_RECORD && config.options !== undefined) {
-		const removed = ALLOW_HANDS_FREE | (headphones ? DEFAULT_TO_SPEAKER : 0);
-
-		next.options = (config.options & ~removed) | ALLOW_A2DP;
-	}
-
-	return next;
+export function fullQuality(options: number): SessionConfig {
+	return {
+		category: PLAY_AND_RECORD,
+		mode: 'AVAudioSessionModeDefault',
+		options: (options & ~(ALLOW_HANDS_FREE | DEFAULT_TO_SPEAKER)) | ALLOW_A2DP,
+	};
 }
 
 /**

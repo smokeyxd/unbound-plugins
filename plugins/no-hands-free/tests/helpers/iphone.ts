@@ -1,7 +1,8 @@
-import { flux, native } from '@unbound-app/api/testing';
 import type { NativeObjectHandle } from '@unbound-app/api/native';
+import { flux, native } from '@unbound-app/api/testing';
 
 const PLAY_AND_RECORD = 'AVAudioSessionCategoryPlayAndRecord';
+const SOLO_AMBIENT = 'AVAudioSessionCategorySoloAmbient';
 const DEFAULT = 'AVAudioSessionModeDefault';
 const VOICE_CHAT = 'AVAudioSessionModeVoiceChat';
 const VIDEO_CHAT = 'AVAudioSessionModeVideoChat';
@@ -15,22 +16,28 @@ const A2DP = 0x20;
 const LOOKUP = 'AudioComponentFindNext';
 const FOUR_CC = { vpio: 0x7670696f, rioc: 0x72696f63 };
 
+const SET_UP = 'setCategory:mode:options:error:';
+const SET_MODE = 'setMode:error:';
+
 export const OPTIONS = { MIX, HANDS_FREE, SPEAKER, A2DP };
 export const MODES = { DEFAULT, VOICE_CHAT, VIDEO_CHAT };
 
 type Unit = keyof typeof FOUR_CC;
 // UNKNOWN: native values are opaque to the plugin, and each fake below knows its own.
 type Any = any;
+type Implementation = (...args: Any[]) => boolean;
 
 export type PhoneOptions = {
 	/** AirPods are connected. */
 	headphones?: boolean;
 	/** How many imports of `AudioComponentFindNext` Discord has. */
 	imports?: number;
-	/** iOS lets the loader make hooks. */
-	hookable?: boolean;
+	/** The Objective-C runtime can be reached, so methods can be swapped. */
+	lockable?: boolean;
 	/** iOS refuses to play over A2DP, for a reason no documentation mentions. */
 	refusesA2dp?: boolean;
+	/** What Discord allows in calls. */
+	callOptions?: number;
 };
 
 /**
@@ -40,23 +47,24 @@ export type PhoneOptions = {
 export function createPhone({
 	headphones = true,
 	imports = 1,
-	hookable = true,
+	lockable = true,
 	refusesA2dp = false,
+	callOptions = MIX | HANDS_FREE,
 }: PhoneOptions = {}) {
 	const state = {
 		headphones,
-		category: 'AVAudioSessionCategorySoloAmbient',
+		category: SOLO_AMBIENT,
 		mode: DEFAULT,
 		options: 0,
 		speakerForced: false,
 		unit: undefined as Unit | undefined,
 		channel: undefined as string | undefined,
-		/** JavaScript is stuck, so notifications time out like hooks do. */
+		/** JavaScript is stuck, so notifications are missed. */
 		busy: false,
 	};
-	const strings = new Map<NativeObjectHandle, string>();
 	const observers = new Set<(notification: NativeObjectHandle) => void>();
-	let lastOutput = '';
+	/** Everything sound came out of, in order. Even a moment in hands-free can be heard. */
+	const heard: string[] = [];
 
 	function output(): string {
 		if (state.category !== PLAY_AND_RECORD)
@@ -80,21 +88,13 @@ export function createPhone({
 		return 'Receiver';
 	}
 
-	function text(value: Any): string {
-		const found = typeof value === 'string' ? value : strings.get(value);
-
-		if (found === undefined) throw new Error('AVAudioSession crashed: a string argument was nil.');
-
-		return found;
-	}
-
 	/** "A notification the system posts when its audio route changes." */
 	function settle(reason: number) {
 		const now = output();
 
-		if (now === lastOutput) return;
+		if (now === heard.at(-1)) return;
 
-		lastOutput = now;
+		heard.push(now);
 
 		if (state.busy) return;
 
@@ -102,19 +102,30 @@ export function createPhone({
 			observer(native.objc.create('NSNotification', { reason }));
 	}
 
-	function apply(config: { category?: Any; mode?: Any; options?: number }) {
-		if (config.category !== undefined) state.category = text(config.category);
-		if (config.mode !== undefined) state.mode = text(config.mode);
-		if (config.options !== undefined) state.options = Number(config.options);
+	function apply(category: string, mode: string, options: Any): boolean {
+		// Hands-free can only be allowed "if the audio session category is playAndRecord or record".
+		if (Number(options) & HANDS_FREE && category !== PLAY_AND_RECORD) return false;
 
+		Object.assign(state, { category, mode, options: Number(options) });
 		settle(3);
 
 		return true;
 	}
 
-	native.objc.registerClass('NSString', {
-		methods: { 'initWithString:': (self, value) => (strings.set(self, String(value)), self) },
-	});
+	/** The methods of `AVAudioSession` that set it up, as the Objective-C runtime holds them. */
+	const methods = new Map<string, Implementation>([
+		['setCategory:error:', (category) => apply(category, state.mode, 0)],
+		['setCategory:withOptions:error:', (category, options) => apply(category, state.mode, options)],
+		[SET_UP, apply],
+		[
+			'setCategory:mode:routeSharingPolicy:options:error:',
+			(category, mode, _policy, options) => apply(category, mode, options),
+		],
+		[SET_MODE, (mode) => apply(state.category, mode, state.options)],
+	]);
+	const originals = new Map(methods);
+	const answerYes: Implementation = () => true;
+
 	native.objc.registerClass('NSOperationQueue');
 	native.objc.registerClass('NSNotification', {
 		methods: {
@@ -144,6 +155,9 @@ export function createPhone({
 					: [output() === 'BluetoothHFP' ? 'BluetoothHFP' : 'MicrophoneBuiltIn'],
 		},
 	});
+	native.objc.registerClass('AVAudioSessionDataSourceDescription', {
+		methods: { dataSourceName: () => 'Bottom' },
+	});
 	native.objc.registerClass('AVAudioSession', {
 		classMethods: { sharedInstance: () => session },
 		methods: {
@@ -151,31 +165,56 @@ export function createPhone({
 			mode: () => state.mode,
 			categoryOptions: () => state.options,
 			currentRoute: () => native.objc.create('AVAudioSessionRouteDescription'),
-			'setCategory:withOptions:error:': (_self, category, options: Any) =>
-				apply({ category, options }),
-			'setCategory:mode:options:error:': (_self, category, mode, options: Any) =>
-				apply({ category, mode, options }),
-			'setCategory:mode:routeSharingPolicy:options:error:': (
-				_self,
-				category,
-				mode,
-				_policy,
-				options: Any,
-			) => apply({ category, mode, options }),
-			'setMode:error:': (_self, mode) => apply({ mode }),
+			sampleRate: () => (output() === 'BluetoothHFP' ? 16000 : 48000),
+			preferredSampleRate: () => 48000,
+			IOBufferDuration: () => 0.0213,
+			preferredIOBufferDuration: () => 0.02,
+			inputGain: () => 0.5,
+			inputDataSource: () => native.objc.create('AVAudioSessionDataSourceDescription'),
 			'overrideOutputAudioPort:error:': (_self, port) => {
 				state.speakerForced = Number(port) !== 0;
 				settle(4);
 
 				return true;
 			},
+			...Object.fromEntries(
+				[...methods.keys()].map((selector) => [
+					selector,
+					(_self: NativeObjectHandle, ...args: Any[]) => methods.get(selector)!(...args),
+				]),
+			),
 		},
 	});
 
 	const session = native.objc.create('AVAudioSession');
 	const originalHandler = { name: 'default_unexpected_handler' };
 	const memory = { handler: originalHandler as Any, imported: undefined as string | undefined };
+	const runtime: Record<string, (...args: Any[]) => Any> = {
+		objc_getClass: (name) => name,
+		class_getClassMethod: (name, selector) =>
+			name === 'NSNull' && selector === 'supportsSecureCoding' ? { answersYes: true } : null,
+		class_getInstanceMethod: (name, selector) =>
+			name === 'AVAudioSession' && methods.has(selector) ? { selector } : null,
+		class_addMethod(name, selector, implementation) {
+			if (name !== 'AVAudioSession' || methods.has(selector)) return false;
+
+			methods.set(selector, implementation);
+
+			return true;
+		},
+		method_getImplementation: (method) =>
+			method.answersYes ? answerYes : methods.get(method.selector),
+		method_getTypeEncoding: () => 'B48@0:8@16@24Q32^@40',
+		method_setImplementation(method, implementation) {
+			const previous = methods.get(method.selector);
+
+			methods.set(method.selector, implementation);
+
+			return previous;
+		},
+	};
 	const symbols: Record<string, (...args: Any[]) => Any> = {
+		...(lockable && runtime),
 		[LOOKUP]: (_previous, description) => {
 			const subtype = description.view.getUint32(4, true);
 
@@ -226,31 +265,41 @@ export function createPhone({
 		state.unit = found.component;
 	}
 
+	/**
+	 * Discord's engine sets the session up. When iOS refuses, it hands back an error, and the engine keeps that. Unbound's
+	 * loader frees the error first if the method is hooked with `objc.hook`: https://github.com/marioparaschiv/unbound/issues/2673
+	 */
+	function setUp(selector: string, ...args: Any[]) {
+		const isAccepted = native.objc.bridge.invoke(session, selector, [...args, null]);
+		const isHooked = native.calls.some(
+			({ method, name }) => method === 'hook' && name === selector,
+		);
+
+		if (!isAccepted && isHooked) throw new Error('SIGSEGV in objc_retain: the error was freed.');
+	}
+
 	function connectionState(value: string, context = 'default') {
 		const action = { type: 'RTC_CONNECTION_STATE', state: value, context };
 
 		return flux.dispatch(action);
 	}
 
+	/** Ends the audio of a call. iOS refuses the first step, since it still allows hands-free. */
+	function tearDown() {
+		state.unit = undefined;
+		state.speakerForced = false;
+		setUp(SET_UP, SOLO_AMBIENT, DEFAULT, HANDS_FREE);
+		setUp(SET_UP, SOLO_AMBIENT, DEFAULT, 0);
+	}
+
 	const discord = {
-		/** Sets the session up on WebRTC's thread, where the hooks see it. */
-		configure(mode = VOICE_CHAT, options = MIX | HANDS_FREE) {
-			native.objc.bridge.invoke(session, 'setCategory:mode:options:error:', [
-				PLAY_AND_RECORD,
-				mode,
-				options,
-				null,
-			]);
-		},
-		/** The same while JavaScript is too busy to answer the hooks in time, and maybe to notice the new route. */
-		configureUnseen({ noticed = false } = {}) {
-			state.busy = !noticed;
-			apply({ category: PLAY_AND_RECORD, mode: VOICE_CHAT, options: MIX | HANDS_FREE });
-			state.busy = false;
+		/** Sets the session up on the engine's own thread. */
+		configure(mode = VOICE_CHAT, options = callOptions) {
+			setUp(SET_UP, PLAY_AND_RECORD, mode, options);
 		},
 		/** `AudioSessionModeManager`, when someone turns a camera on or off. */
 		setMode(mode: string) {
-			native.objc.bridge.invoke(session, 'setMode:error:', [mode, null]);
+			setUp(SET_MODE, mode);
 		},
 		forceSpeaker() {
 			native.objc.bridge.invoke(session, 'overrideOutputAudioPort:error:', [0x73706b72, null]);
@@ -283,12 +332,12 @@ export function createPhone({
 		async watchStream() {
 			await connectionState('RTC_CONNECTED', 'stream');
 		},
-		async leave() {
+		/** The engine ends its audio on its own thread, before or after JavaScript hears that the call is over. */
+		async leave({ engineIsFirst = false } = {}) {
 			state.channel = undefined;
+			if (engineIsFirst) tearDown();
 			flux.emit('RTCConnection');
-			state.unit = undefined;
-			state.speakerForced = false;
-			apply({ category: 'AVAudioSessionCategorySoloAmbient', mode: DEFAULT, options: 0 });
+			if (!engineIsFirst) tearDown();
 		},
 		/** Voice messages go through the media engine too, without a voice connection. */
 		recordVoiceMessage() {
@@ -298,24 +347,22 @@ export function createPhone({
 	};
 
 	flux.seed({ RTCConnection: { getChannelId: () => state.channel } });
-	lastOutput = output();
+	heard.push(output());
 
 	return {
 		state,
 		output,
+		heard,
 		discord,
 		/** What a plugin gets as `context.native`. */
 		native: {
 			ffi,
-			objc: {
-				block: (_signature: Any, implementation: Any) => implementation,
-				...(!hookable && {
-					hook: () => {
-						throw new Error('Native hook closure is unavailable on this device');
-					},
-				}),
-			} as Any,
+			objc: { block: (_signature: Any, implementation: Any) => implementation } as Any,
 		},
+		/** iOS changes the session itself, as it may for a call it shows as a phone call. */
+		changeSession: (mode: string) => apply(PLAY_AND_RECORD, mode, callOptions),
+		/** Discord's JavaScript starts anew. What the old one listened to doesn't reach anything any more. */
+		reloadJavaScript: () => observers.clear(),
 		connectHeadphones() {
 			state.headphones = true;
 			settle(1);
@@ -324,9 +371,11 @@ export function createPhone({
 			state.headphones = false;
 			settle(2);
 		},
-		/** Discord's import and the C++ handler are as iOS had them. */
-		isImportUntouched: () =>
-			memory.imported === undefined && memory.handler === originalHandler,
+		/** Discord's import, the C++ handler and the session's methods are as iOS had them. */
+		isUntouched: () =>
+			memory.imported === undefined &&
+			memory.handler === originalHandler &&
+			[...originals].every(([selector, original]) => methods.get(selector) === original),
 		isWatched: () => observers.size > 0,
 	};
 }
