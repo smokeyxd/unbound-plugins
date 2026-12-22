@@ -4,7 +4,9 @@ Plugins for [Unbound](https://unbound.rip).
 
 ## No Hands Free
 
-Stops Discord from putting AirPods and other Bluetooth headphones in hands-free mode during calls. You hear everyone in full quality, and your iPhone's mic is used instead of the one in your headphones. iPhone only. [More info](plugins/no-hands-free/ADDON.md)
+Stops Discord from putting AirPods and other Bluetooth headphones in hands-free mode during calls. You hear everyone in full quality, and your iPhone's mic is used instead of the one in your headphones. iPhone only.
+
+Read the [caveats](plugins/no-hands-free/ADDON.md#caveats) first, especially if you take calls on a speaker or in a car.
 
 Tested on an iPhone 13 Pro with iOS 26.5. The mic test and the AirPods mic are new in 1.1.0 and haven't been tried on a real iPhone yet.
 
