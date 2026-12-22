@@ -1,0 +1,17 @@
+{
+	"NOTIFY": "Show messages",
+	"NOTIFY_SUBTITLE": "Tells you when full quality is on, and when a call needs rejoining.",
+	"EVERY_CALL": "Use in every call",
+	"EVERY_CALL_SUBTITLE": "Also covers headphones that connect during a call. On the loudspeaker, others may hear an echo.",
+	"ON": "Full quality is on",
+	"ON_BODY": "Talk into your iPhone. The mic in your headphones is off.",
+	"REJOIN": "Rejoin for full quality",
+	"REJOIN_BODY": "This call started without it. Leave and join again.",
+	"DISCONNECTED": "Headphones disconnected",
+	"DISCONNECTED_BODY": "If others hear an echo, rejoin the call.",
+	"GAVE_UP": "Back to hands-free",
+	"GAVE_UP_BODY": "Full quality didn't work in this call.",
+	"UNSUPPORTED": "This Discord version isn't supported",
+	"UNSUPPORTED_BODY": "Calls stay in hands-free, as without the plugin.",
+	"STATUS_DESC": "Shows how this call uses your headphones and mic"
+}

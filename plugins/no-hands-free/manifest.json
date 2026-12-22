@@ -1,0 +1,14 @@
+{
+	"id": "smokeyxd.no-hands-free",
+	"name": "No Hands Free",
+	"description": "Stops calls from switching AirPods and other Bluetooth headphones to low quality hands-free mode. Your iPhone's mic is used instead of theirs.",
+	"authors": [
+		{
+			"name": "smokeyxd",
+			"id": "0"
+		}
+	],
+	"version": "1.0.0",
+	"icon": "HeadphonesIcon",
+	"main": "index.tsx"
+}

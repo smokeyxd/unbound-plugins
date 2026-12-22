@@ -1,0 +1,22 @@
+{
+	"name": "unbound-plugins",
+	"version": "1.0.0",
+	"private": true,
+	"type": "module",
+	"workspaces": [
+		"plugins/*",
+		"themes/*"
+	],
+	"scripts": {
+		"dev": "ubd dev",
+		"build": "ubd build",
+		"check": "ubd check --all --types",
+		"test": "bun run --filter \"*\" test"
+	},
+	"devDependencies": {
+		"@unbound-app/cli": "latest"
+	},
+	"overrides": {
+		"rollup-plugin-swc3": "0.12.2"
+	}
+}
