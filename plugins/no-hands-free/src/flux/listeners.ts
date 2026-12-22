@@ -7,6 +7,9 @@ import type { CallAudio } from '~/lib/call-audio';
 
 const RTCConnectionStore = flux.getStore('RTCConnection');
 
+/**
+ * @description Follows the user's calls. Uses the RTCConnection store and the `RTC_CONNECTION_STATE` action.
+ */
 export function listenToCalls(audio: CallAudio): void {
 	// Not the selected voice channel, since Discord restores that one at launch.
 	const follow = () => audio.setCall(RTCConnectionStore.getChannelId());

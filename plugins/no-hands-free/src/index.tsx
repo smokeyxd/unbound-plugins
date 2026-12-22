@@ -13,7 +13,7 @@ import { createMicTest } from '~/lib/mic-test';
 import { running } from '~/lib/running';
 import { tell, tellTest } from '~/lib/tell';
 import { createUnitSwap, openPlayer, openSession } from '~/native/audio';
-import { keepKrisp } from '~/patches';
+import { patchMicMode } from '~/patches';
 
 const CALL_OPTIONS = 'callOptions';
 
@@ -41,7 +41,7 @@ export function start({ native }: PluginContext) {
 	});
 
 	listenToCalls(audio);
-	keepKrisp(audio);
+	patchMicMode(audio);
 	registerStatus(audio);
 }
 
